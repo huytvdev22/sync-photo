@@ -6,6 +6,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)popoverDidUpdatePendingCount:(NSUInteger)pendingCount hasPendingConfirmation:(BOOL)hasPendingConfirmation;
 - (void)popoverWillOpenAirDropSheet;
 - (void)popoverDidFinishAirDropInteraction;
+- (void)popoverDidRequestOpenRecorderWindow;
+- (void)popoverDidUpdateRecordingState:(BOOL)isRecording elapsed:(NSTimeInterval)elapsed;
 @end
 
 @interface PopoverViewController : NSViewController
@@ -13,6 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, weak, nullable) id<PopoverViewControllerDelegate> delegate;
 
 - (void)reloadDataAndNotify;
+- (void)updateRecordingBannerWithState:(BOOL)isRecording elapsed:(NSTimeInterval)elapsed;
 
 @end
 

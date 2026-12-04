@@ -28,11 +28,18 @@ clang -arch arm64 -arch x86_64 \
   -framework Photos \
   -framework ServiceManagement \
   -framework UniformTypeIdentifiers \
+  -framework ScreenCaptureKit \
+  -framework AVFoundation \
+  -framework CoreMedia \
+  -framework CoreVideo \
+  -framework CoreImage \
   "$ROOT_DIR/src/main.m" \
   "$ROOT_DIR/src/AppDelegate.m" \
   "$ROOT_DIR/src/PopoverViewController.m" \
   "$ROOT_DIR/src/PhotoLibraryService.m" \
   "$ROOT_DIR/src/AirDropCoordinator.m" \
+  "$ROOT_DIR/src/ScreenRecorderService.m" \
+  "$ROOT_DIR/src/RecorderPreviewWindowController.m" \
   "$ROOT_DIR/src/SyncStore.m" \
   -o "$MACOS_DIR/SyncPhoto"
 

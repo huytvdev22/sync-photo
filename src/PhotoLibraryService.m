@@ -1,5 +1,6 @@
 #import "PhotoLibraryService.h"
 #import "SyncStore.h"
+#import <AVFoundation/AVFoundation.h>
 
 @implementation PendingMediaItem
 @end
@@ -57,7 +58,6 @@
 
 - (void)photoLibraryDidChange:(PHChange *)changeInstance {
     (void)changeInstance;
-    // Debounce 0.6s vì Live Photo thường ghi làm 2 pha (ảnh + video) vào Photos Library.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self.pendingReloadBlock) {
             dispatch_block_cancel(self.pendingReloadBlock);
@@ -75,10 +75,64 @@
     });
 }
 
+- (NSArray<PendingMediaItem *> *)fetchRecordingItems {
+    SyncStore *store = [SyncStore sharedStore];
+    NSURL *recDir = [store recordingsDirectoryURL];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSURL *> *files = [fm contentsOfDirectoryAtURL:recDir
+                               includingPropertiesForKeys:@[NSURLCreationDateKey, NSURLFileSizeKey]
+                                                  options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                    error:nil];
+    if (files.count == 0) return @[];
+
+    NSMutableArray<PendingMediaItem *> *recItems = [NSMutableArray array];
+    for (NSURL *url in files) {
+        if (![url.pathExtension.lowercaseString isEqualToString:@"mp4"]) continue;
+
+        NSString *itemID = [SyncStore recordingItemIDForFilename:url.lastPathComponent];
+        if ([store isAssetSynced:itemID]) continue;
+
+        BOOL isSkipped = [store isAssetSkipped:itemID];
+        if (isSkipped && !store.showSkippedAssets) continue;
+
+        NSDate *created = nil;
+        NSNumber *fileSize = nil;
+        [url getResourceValue:&created forKey:NSURLCreationDateKey error:nil];
+        [url getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
+
+        AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:url options:nil];
+        NSTimeInterval dur = CMTimeGetSeconds(avAsset.duration);
+        if (isnan(dur) || dur < 0) dur = 0;
+
+        PendingMediaItem *item = [[PendingMediaItem alloc] init];
+        item.recordingFileURL = url;
+        item.localIdentifier = itemID;
+        item.displayName = url.lastPathComponent;
+        item.kindLabel = @"REC";
+        item.creationDate = created ?: [NSDate date];
+        item.isRecordingItem = YES;
+        item.isVideo = YES;
+        item.isSkipped = isSkipped;
+        item.fileSizeBytes = fileSize ? fileSize.unsignedLongLongValue : 0;
+        item.durationSeconds = dur;
+        [recItems addObject:item];
+    }
+
+    [recItems sortUsingComparator:^NSComparisonResult(PendingMediaItem *a, PendingMediaItem *b) {
+        return [b.creationDate compare:a.creationDate];
+    }];
+    return recItems;
+}
+
 - (NSArray<PendingMediaItem *> *)fetchPendingItems {
+    NSMutableArray<PendingMediaItem *> *items = [NSMutableArray array];
+
+    // Luôn ưu tiên video vừa quay tạm lên đầu danh sách (không phụ thuộc quyền Photos)
+    [items addObjectsFromArray:[self fetchRecordingItems]];
+
     PHAuthorizationStatus status = [self currentAuthorizationStatus];
     if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
-        return @[];
+        return items;
     }
 
     SyncStore *store = [SyncStore sharedStore];
@@ -104,7 +158,6 @@
     options.predicate = [NSCompoundPredicate andPredicateWithSubpredicates:predicates];
     PHFetchResult<PHAsset *> *result = [PHAsset fetchAssetsWithOptions:options];
 
-    NSMutableArray<PendingMediaItem *> *items = [NSMutableArray array];
     [result enumerateObjectsUsingBlock:^(PHAsset * _Nonnull asset, NSUInteger idx, BOOL * _Nonnull stop) {
         (void)idx; (void)stop;
         if ([store isAssetSynced:asset.localIdentifier]) {
@@ -147,13 +200,44 @@
     return items;
 }
 
-- (void)requestThumbnailForAsset:(PHAsset *)asset
-                      targetSize:(CGSize)targetSize
-                      completion:(void (^)(NSImage * _Nullable image))completion {
-    if (!asset || !completion) return;
-    NSImage *cached = [self.thumbnailCache objectForKey:asset.localIdentifier];
+- (void)requestThumbnailForItem:(PendingMediaItem *)item
+                     targetSize:(CGSize)targetSize
+                     completion:(void (^)(NSImage * _Nullable image))completion {
+    if (!item || !completion) return;
+    NSImage *cached = [self.thumbnailCache objectForKey:item.localIdentifier];
     if (cached) {
         completion(cached);
+        return;
+    }
+
+    if (item.isRecordingItem && item.recordingFileURL) {
+        NSURL *url = item.recordingFileURL;
+        NSString *cacheKey = item.localIdentifier;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:url options:nil];
+            AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:avAsset];
+            gen.appliesPreferredTrackTransform = YES;
+            gen.maximumSize = targetSize;
+            CMTime reqTime = CMTimeMakeWithSeconds(MIN(0.5, MAX(0.0, item.durationSeconds * 0.2)), 600);
+            NSError *err = nil;
+            #pragma clang diagnostic push
+            #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            CGImageRef cgImg = [gen copyCGImageAtTime:reqTime actualTime:NULL error:&err];
+            #pragma clang diagnostic pop
+            NSImage *img = cgImg ? [[NSImage alloc] initWithCGImage:cgImg size:NSMakeSize(44, 44)] : nil;
+            if (cgImg) CGImageRelease(cgImg);
+            if (img) {
+                [self.thumbnailCache setObject:img forKey:cacheKey];
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(img);
+            });
+        });
+        return;
+    }
+
+    if (!item.asset) {
+        completion(nil);
         return;
     }
 
@@ -162,14 +246,14 @@
     opts.resizeMode = PHImageRequestOptionsResizeModeFast;
     opts.networkAccessAllowed = YES;
 
-    [self.imageManager requestImageForAsset:asset
+    [self.imageManager requestImageForAsset:item.asset
                                  targetSize:targetSize
                                 contentMode:PHImageContentModeAspectFill
                                     options:opts
                               resultHandler:^(NSImage * _Nullable result, NSDictionary * _Nullable info) {
         (void)info;
         if (result) {
-            [self.thumbnailCache setObject:result forKey:asset.localIdentifier];
+            [self.thumbnailCache setObject:result forKey:item.localIdentifier];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             completion(result);
@@ -225,12 +309,12 @@
                                                      completionHandler:completion];
 }
 
-- (void)exportAssets:(NSArray<PHAsset *> *)assets
-          completion:(void (^)(NSURL * _Nullable exportDirURL,
-                               NSArray<NSURL *> * _Nullable shareURLs,
-                               NSArray<NSString *> * _Nullable exportedAssetIDs,
-                               NSError * _Nullable error))completion {
-    if (assets.count == 0) {
+- (void)exportPendingItems:(NSArray<PendingMediaItem *> *)items
+                completion:(void (^)(NSURL * _Nullable exportDirURL,
+                                     NSArray<NSURL *> * _Nullable shareURLs,
+                                     NSArray<NSString *> * _Nullable exportedItemIDs,
+                                     NSError * _Nullable error))completion {
+    if (items.count == 0) {
         completion(nil, @[], @[], nil);
         return;
     }
@@ -248,15 +332,30 @@
         return;
     }
 
-    NSMutableDictionary<NSNumber *, NSURL *> *urlByIndex = [NSMutableDictionary dictionaryWithCapacity:assets.count];
-    NSMutableArray<NSString *> *exportedIDs = [NSMutableArray arrayWithCapacity:assets.count];
+    NSMutableDictionary<NSNumber *, NSURL *> *urlByIndex = [NSMutableDictionary dictionaryWithCapacity:items.count];
+    NSMutableArray<NSString *> *exportedIDs = [NSMutableArray arrayWithCapacity:items.count];
 
     dispatch_group_t group = dispatch_group_create();
     dispatch_queue_t lockQueue = dispatch_queue_create("com.huytv.syncphoto.exportlock", DISPATCH_QUEUE_SERIAL);
     __block NSError *firstError = nil;
 
-    [assets enumerateObjectsUsingBlock:^(PHAsset * _Nonnull asset, NSUInteger idx, BOOL * _Nonnull stop) {
+    [items enumerateObjectsUsingBlock:^(PendingMediaItem * _Nonnull item, NSUInteger idx, BOOL * _Nonnull stop) {
         (void)stop;
+
+        // Recording MP4 file: truyền thẳng URL sẵn có, không copy tốn SSD
+        if (item.isRecordingItem && item.recordingFileURL) {
+            if ([[NSFileManager defaultManager] fileExistsAtPath:item.recordingFileURL.path]) {
+                dispatch_sync(lockQueue, ^{
+                    urlByIndex[@(idx)] = item.recordingFileURL;
+                    [exportedIDs addObject:item.localIdentifier];
+                });
+            }
+            return;
+        }
+
+        PHAsset *asset = item.asset;
+        if (!asset) return;
+
         BOOL isLive = (asset.mediaType == PHAssetMediaTypeImage) &&
                       ((asset.mediaSubtypes & PHAssetMediaSubtypePhotoLive) != 0);
 
@@ -310,7 +409,7 @@
                         if (!firstError) firstError = pairErr;
                     } else {
                         urlByIndex[@(idx)] = pvtURL;
-                        [exportedIDs addObject:asset.localIdentifier];
+                        [exportedIDs addObject:item.localIdentifier];
                     }
                     dispatch_group_leave(group);
                 });
@@ -318,7 +417,6 @@
             }
         }
 
-        // Ảnh tĩnh thường hoặc Video thường (hoặc Live Photo thiếu pairedVideo fallback sang ảnh)
         NSArray<NSNumber *> *types = (asset.mediaType == PHAssetMediaTypeVideo)
             ? @[@(PHAssetResourceTypeFullSizeVideo), @(PHAssetResourceTypeVideo)]
             : @[@(PHAssetResourceTypeFullSizePhoto), @(PHAssetResourceTypePhoto)];
@@ -349,7 +447,7 @@
                     if (!firstError) firstError = err;
                 } else {
                     urlByIndex[@(idx)] = dstURL;
-                    [exportedIDs addObject:asset.localIdentifier];
+                    [exportedIDs addObject:item.localIdentifier];
                 }
             });
             dispatch_group_leave(group);
@@ -362,8 +460,8 @@
             completion(nil, nil, nil, firstError);
             return;
         }
-        NSMutableArray<NSURL *> *validURLs = [NSMutableArray arrayWithCapacity:assets.count];
-        for (NSUInteger i = 0; i < assets.count; i++) {
+        NSMutableArray<NSURL *> *validURLs = [NSMutableArray arrayWithCapacity:items.count];
+        for (NSUInteger i = 0; i < items.count; i++) {
             NSURL *u = urlByIndex[@(i)];
             if (u) {
                 [validURLs addObject:u];

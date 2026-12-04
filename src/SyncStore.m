@@ -1,8 +1,11 @@
 #import "SyncStore.h"
 
+static NSString * const kRecordingPrefix = @"rec:";
+
 @interface SyncStore ()
 @property (nonatomic, strong) NSMutableSet<NSString *> *mutableSyncedIDs;
 @property (nonatomic, strong) NSMutableSet<NSString *> *mutableSkippedIDs;
+@property (nonatomic, strong) NSURL *appSupportDirURL;
 @property (nonatomic, strong) NSURL *stateFileURL;
 @end
 
@@ -17,6 +20,14 @@
     return instance;
 }
 
++ (BOOL)isRecordingItemID:(NSString *)itemID {
+    return [itemID hasPrefix:kRecordingPrefix];
+}
+
++ (NSString *)recordingItemIDForFilename:(NSString *)filename {
+    return [kRecordingPrefix stringByAppendingString:(filename ?: @"")];
+}
+
 - (instancetype)initPrivate {
     self = [super init];
     if (self) {
@@ -26,20 +37,63 @@
         _excludeScreenshots = YES;
         _includeVideos = YES;
         _showSkippedAssets = NO;
+        _recEnableMic = YES;
+        _recAutoDucking = NO;
+        _recResolution1080p = NO;
+        _recSysVolume = 1.0f;
+        _recMicVolume = 1.0f;
         _syncSinceDate = [NSDate date];
-        _stateFileURL = [self resolveStateFileURL];
+        _appSupportDirURL = [self resolveAppSupportDirURL];
+        _stateFileURL = [_appSupportDirURL URLByAppendingPathComponent:@"state.json"];
         [self load];
     }
     return self;
 }
 
-- (NSURL *)resolveStateFileURL {
+- (NSURL *)resolveAppSupportDirURL {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray<NSURL *> *urls = [fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask];
-    NSURL *appSupport = urls.firstObject ?: [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"SyncPhoto"]];
+    NSURL *appSupport = urls.firstObject ?: [NSURL fileURLWithPath:NSTemporaryDirectory()];
     NSURL *dirURL = [appSupport URLByAppendingPathComponent:@"SyncPhoto" isDirectory:YES];
     [fm createDirectoryAtURL:dirURL withIntermediateDirectories:YES attributes:nil error:nil];
-    return [dirURL URLByAppendingPathComponent:@"state.json"];
+    return dirURL;
+}
+
+- (NSURL *)recordingsDirectoryURL {
+    NSURL *recDir = [self.appSupportDirURL URLByAppendingPathComponent:@"Recordings" isDirectory:YES];
+    [[NSFileManager defaultManager] createDirectoryAtURL:recDir withIntermediateDirectories:YES attributes:nil error:nil];
+    return recDir;
+}
+
+- (nullable NSURL *)recordingFileURLForItemID:(NSString *)itemID {
+    if (![SyncStore isRecordingItemID:itemID]) return nil;
+    NSString *filename = [itemID substringFromIndex:kRecordingPrefix.length];
+    if (filename.length == 0) return nil;
+    return [[self recordingsDirectoryURL] URLByAppendingPathComponent:filename];
+}
+
+- (void)deleteRecordingFilesForItemIDs:(NSArray<NSString *> *)itemIDs {
+    if (itemIDs.count == 0) return;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *itemID in itemIDs) {
+        NSURL *url = [self recordingFileURLForItemID:itemID];
+        if (url) {
+            [fm removeItemAtURL:url error:nil];
+        }
+        [self.mutableSyncedIDs removeObject:itemID];
+        [self.mutableSkippedIDs removeObject:itemID];
+    }
+    if (self.pendingConfirmationAssetIDs.count > 0) {
+        NSSet *removed = [NSSet setWithArray:itemIDs];
+        NSMutableArray *remaining = [NSMutableArray array];
+        for (NSString *aid in self.pendingConfirmationAssetIDs) {
+            if (![removed containsObject:aid]) {
+                [remaining addObject:aid];
+            }
+        }
+        self.pendingConfirmationAssetIDs = remaining;
+    }
+    [self save];
 }
 
 - (NSSet<NSString *> *)syncedAssetIDs {
@@ -128,24 +182,36 @@
     }
 
     NSNumber *exclShot = dict[@"excludeScreenshots"];
-    if ([exclShot isKindOfClass:[NSNumber class]]) {
-        self.excludeScreenshots = exclShot.boolValue;
-    }
+    if ([exclShot isKindOfClass:[NSNumber class]]) self.excludeScreenshots = exclShot.boolValue;
+
     NSNumber *incVid = dict[@"includeVideos"];
-    if ([incVid isKindOfClass:[NSNumber class]]) {
-        self.includeVideos = incVid.boolValue;
-    }
+    if ([incVid isKindOfClass:[NSNumber class]]) self.includeVideos = incVid.boolValue;
+
     NSNumber *showSkipped = dict[@"showSkippedAssets"];
-    if ([showSkipped isKindOfClass:[NSNumber class]]) {
-        self.showSkippedAssets = showSkipped.boolValue;
-    }
+    if ([showSkipped isKindOfClass:[NSNumber class]]) self.showSkippedAssets = showSkipped.boolValue;
+
+    NSNumber *recMic = dict[@"recEnableMic"];
+    if ([recMic isKindOfClass:[NSNumber class]]) self.recEnableMic = recMic.boolValue;
+
+    NSNumber *recDuck = dict[@"recAutoDucking"];
+    if ([recDuck isKindOfClass:[NSNumber class]]) self.recAutoDucking = recDuck.boolValue;
+
+    NSNumber *rec1080 = dict[@"recResolution1080p"];
+    if ([rec1080 isKindOfClass:[NSNumber class]]) self.recResolution1080p = rec1080.boolValue;
+
+    NSNumber *recSysVol = dict[@"recSysVolume"];
+    if ([recSysVol isKindOfClass:[NSNumber class]]) self.recSysVolume = MAX(0.0f, MIN(2.0f, recSysVol.floatValue));
+
+    NSNumber *recMicVol = dict[@"recMicVolume"];
+    if ([recMicVol isKindOfClass:[NSNumber class]]) self.recMicVolume = MAX(0.0f, MIN(2.0f, recMicVol.floatValue));
+
+    id prefMic = dict[@"recPreferredMicID"];
+    if ([prefMic isKindOfClass:[NSString class]]) self.recPreferredMicID = prefMic;
 
     NSArray *synced = dict[@"syncedAssetIDs"];
     if ([synced isKindOfClass:[NSArray class]]) {
         for (id item in synced) {
-            if ([item isKindOfClass:[NSString class]]) {
-                [self.mutableSyncedIDs addObject:item];
-            }
+            if ([item isKindOfClass:[NSString class]]) [self.mutableSyncedIDs addObject:item];
         }
     }
 
@@ -173,11 +239,17 @@
 - (void)save {
     id tsValue = self.syncSinceDate ? @(self.syncSinceDate.timeIntervalSince1970) : [NSNull null];
     NSDictionary *payload = @{
-        @"version": @2,
+        @"version": @3,
         @"syncSinceTimestamp": tsValue,
         @"excludeScreenshots": @(self.excludeScreenshots),
         @"includeVideos": @(self.includeVideos),
         @"showSkippedAssets": @(self.showSkippedAssets),
+        @"recEnableMic": @(self.recEnableMic),
+        @"recAutoDucking": @(self.recAutoDucking),
+        @"recResolution1080p": @(self.recResolution1080p),
+        @"recSysVolume": @(self.recSysVolume),
+        @"recMicVolume": @(self.recMicVolume),
+        @"recPreferredMicID": self.recPreferredMicID ?: [NSNull null],
         @"syncedAssetIDs": self.mutableSyncedIDs.allObjects ?: @[],
         @"skippedAssetIDs": self.mutableSkippedIDs.allObjects ?: @[],
         @"pendingConfirmationAssetIDs": self.pendingConfirmationAssetIDs ?: @[],

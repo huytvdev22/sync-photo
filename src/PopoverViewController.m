@@ -1,6 +1,7 @@
 #import "PopoverViewController.h"
 #import "PhotoLibraryService.h"
 #import "AirDropCoordinator.h"
+#import "ScreenRecorderService.h"
 #import "SyncStore.h"
 #import <ServiceManagement/ServiceManagement.h>
 
@@ -95,6 +96,7 @@
 
 // UI Controls
 @property (nonatomic, strong) NSTextField *headerSubtitleLabel;
+@property (nonatomic, strong) NSButton *recordActionButton;
 @property (nonatomic, strong) NSButton *settingsButton;
 @property (nonatomic, strong) NSButton *refreshButton;
 
@@ -166,6 +168,13 @@
     self.headerSubtitleLabel.textColor = [NSColor secondaryLabelColor];
     self.headerSubtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:self.headerSubtitleLabel];
+
+    self.recordActionButton = [NSButton buttonWithTitle:@"● Quay" target:self action:@selector(onToggleOrOpenRecorder:)];
+    self.recordActionButton.bezelStyle = NSBezelStyleRounded;
+    self.recordActionButton.controlSize = NSControlSizeSmall;
+    self.recordActionButton.toolTip = @"Mở cửa sổ xem trước & quay màn hình (ghi âm 2 chiều)";
+    self.recordActionButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:self.recordActionButton];
 
     self.refreshButton = [self iconButtonWithSymbol:@"arrow.clockwise"
                                       fallbackTitle:@"↻"
@@ -320,7 +329,7 @@
 
         [self.headerSubtitleLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:2],
         [self.headerSubtitleLabel.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [self.headerSubtitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.refreshButton.leadingAnchor constant:-8],
+        [self.headerSubtitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.recordActionButton.leadingAnchor constant:-8],
 
         [self.settingsButton.centerYAnchor constraintEqualToAnchor:titleLabel.bottomAnchor],
         [self.settingsButton.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-14],
@@ -331,6 +340,9 @@
         [self.refreshButton.trailingAnchor constraintEqualToAnchor:self.settingsButton.leadingAnchor constant:-6],
         [self.refreshButton.widthAnchor constraintEqualToConstant:28],
         [self.refreshButton.heightAnchor constraintEqualToConstant:26],
+
+        [self.recordActionButton.centerYAnchor constraintEqualToAnchor:self.settingsButton.centerYAnchor],
+        [self.recordActionButton.trailingAnchor constraintEqualToAnchor:self.refreshButton.leadingAnchor constant:-6],
 
         [self.confirmBannerView.topAnchor constraintEqualToAnchor:self.headerSubtitleLabel.bottomAnchor constant:10],
         [self.confirmBannerView.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:14],
@@ -378,18 +390,37 @@
 
 #pragma mark - Reload & UI State
 
+- (void)updateRecordingBannerWithState:(BOOL)isRecording elapsed:(NSTimeInterval)elapsed {
+    if (isRecording) {
+        NSInteger sec = (NSInteger)elapsed;
+        self.recordActionButton.title = [NSString stringWithFormat:@"■ Dừng %02ld:%02ld", (long)(sec / 60), (long)(sec % 60)];
+        self.recordActionButton.contentTintColor = [NSColor systemRedColor];
+    } else {
+        self.recordActionButton.title = @"● Quay";
+        self.recordActionButton.contentTintColor = nil;
+    }
+    [self.delegate popoverDidUpdateRecordingState:isRecording elapsed:elapsed];
+}
+
 - (void)reloadDataAndNotify {
     PhotoLibraryService *photoSvc = [PhotoLibraryService sharedService];
     PHAuthorizationStatus authStatus = [photoSvc currentAuthorizationStatus];
     SyncStore *store = [SyncStore sharedStore];
+    BOOL photosAuthorized = (authStatus == PHAuthorizationStatusAuthorized || authStatus == PHAuthorizationStatusLimited);
 
-    if (authStatus != PHAuthorizationStatusAuthorized && authStatus != PHAuthorizationStatusLimited) {
+    NSMutableSet<NSString *> *previousItemIDs = [NSMutableSet set];
+    for (PendingMediaItem *oldItem in self.items) {
+        [previousItemIDs addObject:oldItem.localIdentifier];
+    }
+
+    NSArray<PendingMediaItem *> *fetched = [photoSvc fetchPendingItems];
+    if (!photosAuthorized && fetched.count == 0) {
         self.items = @[];
         [self.selectedIDs removeAllObjects];
         [self.tableView reloadData];
         self.headerSubtitleLabel.stringValue = @"Chưa được cấp quyền Photos";
         self.emptyTitleLabel.stringValue = @"Cần quyền truy cập Photos";
-        self.emptyDescLabel.stringValue = @"Hãy cấp quyền đọc thư viện ảnh trong System Settings > Privacy & Security > Photos rồi bấm làm mới.";
+        self.emptyDescLabel.stringValue = @"Hãy cấp quyền đọc thư viện ảnh trong System Settings > Privacy & Security > Photos rồi bấm làm mới (hoặc bấm ● Quay để quay FaceTime).";
         self.openPrivacyButton.hidden = NO;
         self.emptyStateView.hidden = NO;
         self.tableScrollView.hidden = YES;
@@ -402,16 +433,9 @@
     }
 
     self.openPrivacyButton.hidden = YES;
-
-    NSMutableSet<NSString *> *previousItemIDs = [NSMutableSet set];
-    for (PendingMediaItem *oldItem in self.items) {
-        [previousItemIDs addObject:oldItem.localIdentifier];
-    }
-
-    NSArray<PendingMediaItem *> *fetched = [photoSvc fetchPendingItems];
     self.items = fetched;
 
-    // Giữ nguyên lựa chọn cũ, đồng thời tự động tick những ảnh mới chưa bỏ qua vừa xuất hiện.
+    // Giữ nguyên lựa chọn cũ, đồng thời tự động tick những ảnh/video mới chưa bỏ qua vừa xuất hiện.
     NSMutableSet<NSString *> *validIDs = [NSMutableSet setWithCapacity:fetched.count];
     for (PendingMediaItem *item in fetched) {
         [validIDs addObject:item.localIdentifier];
@@ -521,6 +545,16 @@
 
 #pragma mark - Actions
 
+- (void)onToggleOrOpenRecorder:(id)sender {
+    (void)sender;
+    ScreenRecorderService *rec = [ScreenRecorderService sharedService];
+    if (rec.isRecording && !rec.isStopping) {
+        [rec stopRecording];
+    } else {
+        [self.delegate popoverDidRequestOpenRecorderWindow];
+    }
+}
+
 - (void)onRefresh:(id)sender {
     (void)sender;
     [self reloadDataAndNotify];
@@ -598,25 +632,67 @@
     (void)sender;
     if (self.airDropCoordinator.isBusy) return;
 
-    NSMutableArray<PHAsset *> *assetsToSend = [NSMutableArray array];
+    NSMutableArray<PendingMediaItem *> *itemsToSend = [NSMutableArray array];
     for (PendingMediaItem *item in self.items) {
         if ([self.selectedIDs containsObject:item.localIdentifier]) {
-            [assetsToSend addObject:item.asset];
+            [itemsToSend addObject:item];
         }
     }
-    if (assetsToSend.count == 0) return;
+    if (itemsToSend.count == 0) return;
 
     [self.delegate popoverWillOpenAirDropSheet];
-    [self.airDropCoordinator sendAssetsViaAirDrop:assetsToSend];
+    [self.airDropCoordinator sendPendingItemsViaAirDrop:itemsToSend];
 }
 
 - (void)onConfirmReceived:(id)sender {
     (void)sender;
     SyncStore *store = [SyncStore sharedStore];
     NSArray<NSString *> *confirmed = [store.pendingConfirmationAssetIDs copy];
-    [store markAssetsAsSynced:confirmed];
+
+    NSMutableArray<NSString *> *photoIDs = [NSMutableArray array];
+    NSMutableArray<NSString *> *recordingIDs = [NSMutableArray array];
+    unsigned long long totalRecBytes = 0;
+
+    for (NSString *aid in confirmed) {
+        if ([SyncStore isRecordingItemID:aid]) {
+            [recordingIDs addObject:aid];
+            NSURL *url = [store recordingFileURLForItemID:aid];
+            if (url) {
+                NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:url.path error:nil];
+                totalRecBytes += [attrs[NSFileSize] unsignedLongLongValue];
+            }
+        } else {
+            [photoIDs addObject:aid];
+        }
+    }
+
+    if (photoIDs.count > 0) {
+        [store markAssetsAsSynced:photoIDs];
+    }
     [self.airDropCoordinator cleanupAllTemporaryExports];
-    self.footerStatusLabel.stringValue = [NSString stringWithFormat:@"Đã xác nhận sync %lu ảnh", (unsigned long)confirmed.count];
+
+    if (recordingIDs.count > 0) {
+        double totalMB = (double)totalRecBytes / (1024.0 * 1024.0);
+        [self.delegate popoverWillOpenAirDropSheet];
+
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = @"Xoá video quay tạm trên máy Mac?";
+        alert.informativeText = [NSString stringWithFormat:@"Bạn đã xác nhận iPhone nhận xong %lu video quay (tổng %.1f MB). Bạn có muốn xoá các file này khỏi máy Mac cho nhẹ ổ cứng không?",
+                                 (unsigned long)recordingIDs.count, totalMB];
+        [alert addButtonWithTitle:@"Xoá cho nhẹ máy"];
+        [alert addButtonWithTitle:@"Giữ lại trong Recordings"];
+        alert.alertStyle = NSAlertStyleInformational;
+
+        NSModalResponse resp = [alert runModal];
+        if (resp == NSAlertFirstButtonReturn) {
+            [store deleteRecordingFilesForItemIDs:recordingIDs];
+        } else {
+            [store markAssetsAsSynced:recordingIDs];
+        }
+        [self.delegate popoverDidFinishAirDropInteraction];
+    }
+
+    self.footerStatusLabel.stringValue = [NSString stringWithFormat:@"Đã xác nhận sync %lu mục", (unsigned long)confirmed.count];
     [self reloadDataAndNotify];
 }
 
@@ -625,20 +701,43 @@
     NSArray<NSString *> *pendingIDs = [SyncStore sharedStore].pendingConfirmationAssetIDs;
     if (pendingIDs.count == 0 || self.airDropCoordinator.isBusy) return;
 
-    PHFetchResult<PHAsset *> *result = [PHAsset fetchAssetsWithLocalIdentifiers:pendingIDs options:nil];
-    NSMutableArray<PHAsset *> *assets = [NSMutableArray arrayWithCapacity:result.count];
-    [result enumerateObjectsUsingBlock:^(PHAsset * _Nonnull obj, NSUInteger idx, BOOL * _Nonnull stop) {
-        (void)idx; (void)stop;
-        [assets addObject:obj];
-    }];
+    NSSet<NSString *> *pendingSet = [NSSet setWithArray:pendingIDs];
+    NSMutableArray<PendingMediaItem *> *itemsToResend = [NSMutableArray array];
+    NSMutableArray<NSString *> *missingAssetIDs = [NSMutableArray array];
 
-    if (assets.count == 0) {
+    for (PendingMediaItem *item in [[PhotoLibraryService sharedService] fetchPendingItems]) {
+        if ([pendingSet containsObject:item.localIdentifier]) {
+            [itemsToResend addObject:item];
+        }
+    }
+
+    // Nếu có asset đã bị lọc khỏi fetchPendingItems hiện tại nhưng vẫn còn trong Photos
+    NSMutableSet<NSString *> *foundIDs = [NSMutableSet set];
+    for (PendingMediaItem *m in itemsToResend) [foundIDs addObject:m.localIdentifier];
+    for (NSString *pid in pendingIDs) {
+        if (![foundIDs containsObject:pid] && ![SyncStore isRecordingItemID:pid]) {
+            [missingAssetIDs addObject:pid];
+        }
+    }
+    if (missingAssetIDs.count > 0) {
+        PHFetchResult<PHAsset *> *result = [PHAsset fetchAssetsWithLocalIdentifiers:missingAssetIDs options:nil];
+        [result enumerateObjectsUsingBlock:^(PHAsset * _Nonnull asset, NSUInteger idx, BOOL * _Nonnull stop) {
+            (void)idx; (void)stop;
+            PendingMediaItem *m = [[PendingMediaItem alloc] init];
+            m.asset = asset;
+            m.localIdentifier = asset.localIdentifier;
+            m.creationDate = asset.creationDate;
+            [itemsToResend addObject:m];
+        }];
+    }
+
+    if (itemsToResend.count == 0) {
         [self onDismissConfirmation:nil];
         return;
     }
 
     [self.delegate popoverWillOpenAirDropSheet];
-    [self.airDropCoordinator sendAssetsViaAirDrop:assets];
+    [self.airDropCoordinator sendPendingItemsViaAirDrop:itemsToResend];
 }
 
 - (void)onDismissConfirmation:(id)sender {
@@ -716,6 +815,14 @@
                                                   keyEquivalent:@""];
     markAllItem.target = self;
     [menu addItem:markAllItem];
+
+    [menu addItem:[NSMenuItem separatorItem]];
+
+    NSMenuItem *openRecDirItem = [[NSMenuItem alloc] initWithTitle:@"Mở thư mục Recordings"
+                                                             action:@selector(onOpenRecordingsDir:)
+                                                      keyEquivalent:@""];
+    openRecDirItem.target = self;
+    [menu addItem:openRecDirItem];
 
     [menu addItem:[NSMenuItem separatorItem]];
 
@@ -802,6 +909,12 @@
     [self reloadDataAndNotify];
 }
 
+- (void)onOpenRecordingsDir:(id)sender {
+    (void)sender;
+    NSURL *dir = [[SyncStore sharedStore] recordingsDirectoryURL];
+    [[NSWorkspace sharedWorkspace] openURL:dir];
+}
+
 - (void)onToggleLaunchAtLogin:(id)sender {
     (void)sender;
     SMAppService *svc = [SMAppService mainAppService];
@@ -850,7 +963,10 @@
         cell.badgeField.layer.backgroundColor = [[NSColor systemYellowColor] colorWithAlphaComponent:0.15].CGColor;
     } else {
         cell.badgeField.stringValue = [NSString stringWithFormat:@" %@ ", item.kindLabel];
-        if (item.isLivePhoto) {
+        if (item.isRecordingItem) {
+            cell.badgeField.textColor = [NSColor systemRedColor];
+            cell.badgeField.layer.backgroundColor = [[NSColor systemRedColor] colorWithAlphaComponent:0.15].CGColor;
+        } else if (item.isLivePhoto) {
             cell.badgeField.textColor = [NSColor systemPurpleColor];
             cell.badgeField.layer.backgroundColor = [[NSColor systemPurpleColor] colorWithAlphaComponent:0.14].CGColor;
         } else if (item.isVideo) {
@@ -863,16 +979,23 @@
     }
 
     NSString *dateStr = item.creationDate ? [self.rowDateFormatter stringFromDate:item.creationDate] : @"Không rõ ngày";
-    cell.subtitleField.stringValue = [NSString stringWithFormat:@"%@ · %lux%lu",
-                                      dateStr,
-                                      (unsigned long)item.asset.pixelWidth,
-                                      (unsigned long)item.asset.pixelHeight];
+    if (item.isRecordingItem) {
+        NSInteger durSec = (NSInteger)llround(item.durationSeconds);
+        double mb = (double)item.fileSizeBytes / (1024.0 * 1024.0);
+        cell.subtitleField.stringValue = [NSString stringWithFormat:@"%@ · %02ld:%02ld · %.1f MB",
+                                          dateStr, (long)(durSec / 60), (long)(durSec % 60), mb];
+    } else {
+        cell.subtitleField.stringValue = [NSString stringWithFormat:@"%@ · %lux%lu",
+                                          dateStr,
+                                          (unsigned long)item.asset.pixelWidth,
+                                          (unsigned long)item.asset.pixelHeight];
+    }
 
     cell.thumbView.image = nil;
     NSString *expectedID = item.localIdentifier;
-    [[PhotoLibraryService sharedService] requestThumbnailForAsset:item.asset
-                                                       targetSize:CGSizeMake(96, 96)
-                                                       completion:^(NSImage * _Nullable image) {
+    [[PhotoLibraryService sharedService] requestThumbnailForItem:item
+                                                      targetSize:CGSizeMake(96, 96)
+                                                      completion:^(NSImage * _Nullable image) {
         if (image && [cell.assetID isEqualToString:expectedID]) {
             cell.thumbView.image = image;
         }

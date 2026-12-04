@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
-#import <Photos/Photos.h>
+
+@class PendingMediaItem;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -16,7 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, weak, nullable) id<AirDropCoordinatorDelegate> delegate;
 @property (nonatomic, assign, readonly) BOOL isBusy;
 
-- (void)sendAssetsViaAirDrop:(NSArray<PHAsset *> *)assets;
+- (void)sendPendingItemsViaAirDrop:(NSArray<PendingMediaItem *> *)items;
 - (void)cleanupAllTemporaryExports;
 
 @end

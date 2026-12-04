@@ -9,6 +9,10 @@
 * **Giữ nguyên Live Photo & metadata:** Tự động đóng gói cặp ảnh + video của Live Photo thành gói `.pvt` (`metadata.plist` + ảnh + video) trước khi truyền qua AirDrop, tránh tình trạng iPhone tách làm 1 ảnh tĩnh và 1 video rời.
 * **Xem trước & chọn lọc trước khi gửi:** Hiển thị thumbnail, phân loại (`LIVE`, `VIDEO`, `ẢNH`), ngày giờ chụp, độ phân giải; cho phép tick chọn từng ảnh, chọn tất cả hoặc bỏ qua các ảnh không muốn gửi.
 * **Tự xác nhận sau khi AirDrop:** Sau khi đẩy sang AirDrop, app giữ trạng thái chờ bạn bấm **Đã nhận (Xong)** trước khi đánh dấu đã đồng bộ — có sẵn nút **Gửi lại** nếu iPhone lỡ rớt hoặc bấm nhầm Decline.
+* **Quay cửa sổ FaceTime kèm ghi âm 2 chiều (`ScreenCaptureKit` + `AVCaptureSession`):**
+  * Bấm **`● Quay`** trên Menu Bar để mở cửa sổ Mini Preview chọn riêng cửa sổ FaceTime (hoặc cửa sổ bất kỳ để test), hỗ trợ kéo to/nhỏ cửa sổ mượt mà không gãy khung hình (`720p` / `1080p`).
+  * Ghi âm đồng thời tiếng đầu bên kia (System Audio) và Microphone (có chọn thiết bị Mic & Auto-Ducking giảm vang loa ngoài), kéo thanh **Âm lượng App** / **Âm lượng Mic** (`0% – 200%`) theo thời gian thực.
+  * Video quay xong tự động vào hàng chờ gửi AirDrop với badge **`REC`**; sau khi xác nhận đã nhận trên iPhone, ứng dụng sẽ **hỏi trước khi xoá** file tạm trên Mac cho nhẹ máy.
 * **Bộ lọc & tiện ích nhanh (menu `⚙`):**
   * Bỏ qua ảnh chụp màn hình (`Screenshot`)
   * Bao gồm / loại trừ Video thường

@@ -20,18 +20,18 @@
     return self;
 }
 
-- (void)sendAssetsViaAirDrop:(NSArray<PHAsset *> *)assets {
-    if (self.isBusy || assets.count == 0) return;
+- (void)sendPendingItemsViaAirDrop:(NSArray<PendingMediaItem *> *)items {
+    if (self.isBusy || items.count == 0) return;
 
     self.isBusy = YES;
-    [self.delegate airDropDidStartExportingCount:assets.count];
+    [self.delegate airDropDidStartExportingCount:items.count];
 
     __weak typeof(self) weakSelf = self;
-    [[PhotoLibraryService sharedService] exportAssets:assets
-                                           completion:^(NSURL * _Nullable exportDirURL,
-                                                        NSArray<NSURL *> * _Nullable shareURLs,
-                                                        NSArray<NSString *> * _Nullable exportedAssetIDs,
-                                                        NSError * _Nullable error) {
+    [[PhotoLibraryService sharedService] exportPendingItems:items
+                                                 completion:^(NSURL * _Nullable exportDirURL,
+                                                              NSArray<NSURL *> * _Nullable shareURLs,
+                                                              NSArray<NSString *> * _Nullable exportedAssetIDs,
+                                                              NSError * _Nullable error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
 

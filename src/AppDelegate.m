@@ -1,12 +1,19 @@
 #import "AppDelegate.h"
 #import "PopoverViewController.h"
+#import "RecorderPreviewWindowController.h"
 
-@interface AppDelegate () <PopoverViewControllerDelegate>
+@interface AppDelegate () <PopoverViewControllerDelegate, RecorderPreviewWindowDelegate>
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, strong) NSPopover *popover;
 @property (nonatomic, strong) PopoverViewController *popoverVC;
+@property (nonatomic, strong, nullable) RecorderPreviewWindowController *recorderWindowVC;
 @property (nonatomic, strong, nullable) id globalClickMonitor;
 @property (nonatomic, assign) BOOL isAirDropActive;
+
+@property (nonatomic, assign) NSUInteger lastPendingCount;
+@property (nonatomic, assign) BOOL lastHasPendingConfirmation;
+@property (nonatomic, assign) BOOL isRecordingActive;
+@property (nonatomic, assign) NSTimeInterval recordingElapsed;
 @end
 
 @implementation AppDelegate
@@ -92,21 +99,33 @@
     }
 }
 
-#pragma mark - PopoverViewControllerDelegate
-
-- (void)popoverDidUpdatePendingCount:(NSUInteger)pendingCount hasPendingConfirmation:(BOOL)hasPendingConfirmation {
+- (void)refreshStatusBarTitle {
     NSStatusBarButton *btn = self.statusItem.button;
     if (!btn) return;
 
-    if (hasPendingConfirmation) {
-        btn.title = pendingCount > 0
-            ? [NSString stringWithFormat:@" %lu?", (unsigned long)pendingCount]
+    if (self.isRecordingActive) {
+        NSInteger sec = (NSInteger)self.recordingElapsed;
+        btn.title = [NSString stringWithFormat:@" ● %02ld:%02ld", (long)(sec / 60), (long)(sec % 60)];
+        return;
+    }
+
+    if (self.lastHasPendingConfirmation) {
+        btn.title = self.lastPendingCount > 0
+            ? [NSString stringWithFormat:@" %lu?", (unsigned long)self.lastPendingCount]
             : @" ?";
-    } else if (pendingCount > 0) {
-        btn.title = [NSString stringWithFormat:@" %lu", (unsigned long)pendingCount];
+    } else if (self.lastPendingCount > 0) {
+        btn.title = [NSString stringWithFormat:@" %lu", (unsigned long)self.lastPendingCount];
     } else {
         btn.title = btn.image ? @"" : @"SyncPhoto";
     }
+}
+
+#pragma mark - PopoverViewControllerDelegate
+
+- (void)popoverDidUpdatePendingCount:(NSUInteger)pendingCount hasPendingConfirmation:(BOOL)hasPendingConfirmation {
+    self.lastPendingCount = pendingCount;
+    self.lastHasPendingConfirmation = hasPendingConfirmation;
+    [self refreshStatusBarTitle];
 }
 
 - (void)popoverWillOpenAirDropSheet {
@@ -119,6 +138,40 @@
         [self showPopover];
     } else {
         [NSApp activateIgnoringOtherApps:YES];
+    }
+}
+
+- (void)popoverDidRequestOpenRecorderWindow {
+    [self closePopover];
+    if (!self.recorderWindowVC) {
+        self.recorderWindowVC = [[RecorderPreviewWindowController alloc] init];
+        self.recorderWindowVC.delegate = self;
+    }
+    [self.recorderWindowVC showAndRefresh];
+}
+
+- (void)popoverDidUpdateRecordingState:(BOOL)isRecording elapsed:(NSTimeInterval)elapsed {
+    self.isRecordingActive = isRecording;
+    self.recordingElapsed = elapsed;
+    [self refreshStatusBarTitle];
+}
+
+#pragma mark - RecorderPreviewWindowDelegate
+
+- (void)recorderWindowDidStartRecording {
+    [self.popoverVC updateRecordingBannerWithState:YES elapsed:0.0];
+}
+
+- (void)recorderWindowDidUpdateElapsed:(NSTimeInterval)elapsed {
+    [self.popoverVC updateRecordingBannerWithState:YES elapsed:elapsed];
+}
+
+- (void)recorderWindowDidFinishWithFileURL:(nullable NSURL *)fileURL error:(nullable NSError *)error {
+    (void)error;
+    [self.popoverVC updateRecordingBannerWithState:NO elapsed:0.0];
+    [self.popoverVC reloadDataAndNotify];
+    if (fileURL) {
+        [self showPopover];
     }
 }
 
