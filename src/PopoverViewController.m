@@ -411,11 +411,11 @@
     NSArray<PendingMediaItem *> *fetched = [photoSvc fetchPendingItems];
     self.items = fetched;
 
-    // Giữ nguyên lựa chọn cũ, đồng thời tự động tick những ảnh mới vừa xuất hiện.
+    // Giữ nguyên lựa chọn cũ, đồng thời tự động tick những ảnh mới chưa bỏ qua vừa xuất hiện.
     NSMutableSet<NSString *> *validIDs = [NSMutableSet setWithCapacity:fetched.count];
     for (PendingMediaItem *item in fetched) {
         [validIDs addObject:item.localIdentifier];
-        if (!self.initializedSelectionOnce || ![previousItemIDs containsObject:item.localIdentifier]) {
+        if (!item.isSkipped && (!self.initializedSelectionOnce || ![previousItemIDs containsObject:item.localIdentifier])) {
             [self.selectedIDs addObject:item.localIdentifier];
         }
     }
@@ -440,8 +440,32 @@
 - (void)updateUIStates {
     SyncStore *store = [SyncStore sharedStore];
     NSString *sinceText = store.syncSinceDate ? [self.shortDateFormatter stringFromDate:store.syncSinceDate] : @"từ đầu";
-    self.headerSubtitleLabel.stringValue = [NSString stringWithFormat:@"%lu ảnh chờ · Mốc từ %@",
-                                            (unsigned long)self.items.count, sinceText];
+
+    NSUInteger activeCount = 0;
+    NSUInteger skippedVisibleCount = 0;
+    BOOL hasSelectedSkipped = NO;
+    BOOL hasSelectedActive = NO;
+
+    for (PendingMediaItem *item in self.items) {
+        BOOL selected = [self.selectedIDs containsObject:item.localIdentifier];
+        if (item.isSkipped) {
+            skippedVisibleCount++;
+            if (selected) hasSelectedSkipped = YES;
+        } else {
+            activeCount++;
+            if (selected) hasSelectedActive = YES;
+        }
+    }
+
+    if (skippedVisibleCount > 0) {
+        self.headerSubtitleLabel.stringValue = [NSString stringWithFormat:@"%lu chờ (%lu bỏ qua) · Mốc %@",
+                                                (unsigned long)activeCount,
+                                                (unsigned long)skippedVisibleCount,
+                                                sinceText];
+    } else {
+        self.headerSubtitleLabel.stringValue = [NSString stringWithFormat:@"%lu ảnh chờ · Mốc từ %@",
+                                                (unsigned long)activeCount, sinceText];
+    }
 
     [self updateConfirmationBanner];
 
@@ -451,10 +475,11 @@
 
     if (isEmpty) {
         self.emptyTitleLabel.stringValue = @"Không có ảnh mới cần đồng bộ";
-        self.emptyDescLabel.stringValue = [NSString stringWithFormat:@"App đang theo dõi ảnh mới từ %@. Khi bạn chụp ảnh trong FaceTime, ảnh sẽ xuất hiện ngay ở đây.", sinceText];
+        self.emptyDescLabel.stringValue = [NSString stringWithFormat:@"App đang theo dõi ảnh mới từ %@. Bạn có thể bấm ⚙ để đổi mốc thời gian hoặc bật hiển thị ảnh đã bỏ qua.", sinceText];
         self.selectAllCheckbox.enabled = NO;
         self.selectAllCheckbox.state = NSControlStateValueOff;
         self.skipSelectedButton.enabled = NO;
+        self.skipSelectedButton.title = @"Bỏ qua đã chọn";
         self.sendButton.enabled = NO;
         self.sendButton.title = @"Gửi qua AirDrop";
         if (!self.airDropCoordinator.isBusy) {
@@ -475,6 +500,10 @@
 
         BOOL canAct = (selectedCount > 0) && !self.airDropCoordinator.isBusy;
         self.skipSelectedButton.enabled = canAct;
+        self.skipSelectedButton.title = (hasSelectedSkipped && !hasSelectedActive)
+            ? @"Khôi phục đã chọn"
+            : @"Bỏ qua đã chọn";
+
         self.sendButton.enabled = canAct;
         self.sendButton.title = selectedCount > 0
             ? [NSString stringWithFormat:@"Gửi %lu ảnh qua AirDrop", (unsigned long)selectedCount]
@@ -486,7 +515,7 @@
         }
     }
 
-    [self.delegate popoverDidUpdatePendingCount:self.items.count
+    [self.delegate popoverDidUpdatePendingCount:activeCount
                          hasPendingConfirmation:(store.pendingConfirmationAssetIDs.count > 0)];
 }
 
@@ -540,8 +569,28 @@
 - (void)onSkipSelected:(id)sender {
     (void)sender;
     if (self.selectedIDs.count == 0) return;
-    [[SyncStore sharedStore] markAssetsAsSynced:self.selectedIDs.allObjects];
-    [self.selectedIDs removeAllObjects];
+
+    NSMutableArray<NSString *> *skippedSelected = [NSMutableArray array];
+    NSMutableArray<NSString *> *activeSelected = [NSMutableArray array];
+    for (PendingMediaItem *item in self.items) {
+        if ([self.selectedIDs containsObject:item.localIdentifier]) {
+            if (item.isSkipped) {
+                [skippedSelected addObject:item.localIdentifier];
+            } else {
+                [activeSelected addObject:item.localIdentifier];
+            }
+        }
+    }
+
+    SyncStore *store = [SyncStore sharedStore];
+    if (skippedSelected.count > 0 && activeSelected.count == 0) {
+        [store restoreSkippedAssets:skippedSelected];
+    } else if (activeSelected.count > 0) {
+        [store markAssetsAsSkipped:activeSelected];
+        for (NSString *aid in activeSelected) {
+            [self.selectedIDs removeObject:aid];
+        }
+    }
     [self reloadDataAndNotify];
 }
 
@@ -629,6 +678,13 @@
     vidItem.state = store.includeVideos ? NSControlStateValueOn : NSControlStateValueOff;
     [menu addItem:vidItem];
 
+    NSMenuItem *showSkippedItem = [[NSMenuItem alloc] initWithTitle:@"Hiển thị ảnh đã bỏ qua"
+                                                             action:@selector(onToggleShowSkippedAssets:)
+                                                      keyEquivalent:@""];
+    showSkippedItem.target = self;
+    showSkippedItem.state = store.showSkippedAssets ? NSControlStateValueOn : NSControlStateValueOff;
+    [menu addItem:showSkippedItem];
+
     [menu addItem:[NSMenuItem separatorItem]];
 
     NSMenuItem *nowItem = [[NSMenuItem alloc] initWithTitle:@"Đặt mốc theo dõi từ lúc này"
@@ -648,6 +704,12 @@
                                                keyEquivalent:@""];
     weekItem.target = self;
     [menu addItem:weekItem];
+
+    NSMenuItem *allTimeItem = [[NSMenuItem alloc] initWithTitle:@"Quét tất cả ảnh chưa sync (từ đầu)"
+                                                         action:@selector(onSetSinceAllTime:)
+                                                  keyEquivalent:@""];
+    allTimeItem.target = self;
+    [menu addItem:allTimeItem];
 
     NSMenuItem *markAllItem = [[NSMenuItem alloc] initWithTitle:@"Đánh dấu tất cả ảnh đang chờ là đã sync"
                                                          action:@selector(onMarkAllCurrentSynced:)
@@ -694,6 +756,14 @@
     [self reloadDataAndNotify];
 }
 
+- (void)onToggleShowSkippedAssets:(id)sender {
+    (void)sender;
+    SyncStore *store = [SyncStore sharedStore];
+    store.showSkippedAssets = !store.showSkippedAssets;
+    [store save];
+    [self reloadDataAndNotify];
+}
+
 - (void)onSetSinceNow:(id)sender {
     (void)sender;
     [[SyncStore sharedStore] resetSyncSinceDate:[NSDate date] clearPending:YES];
@@ -712,6 +782,12 @@
     (void)sender;
     NSDate *date = [NSDate dateWithTimeIntervalSinceNow:-7 * 24 * 3600];
     [[SyncStore sharedStore] resetSyncSinceDate:date clearPending:NO];
+    [self reloadDataAndNotify];
+}
+
+- (void)onSetSinceAllTime:(id)sender {
+    (void)sender;
+    [[SyncStore sharedStore] resetSyncSinceDate:nil clearPending:NO];
     [self reloadDataAndNotify];
 }
 
@@ -766,17 +842,24 @@
         : NSControlStateValueOff;
 
     cell.titleField.stringValue = item.displayName;
-    cell.badgeField.stringValue = [NSString stringWithFormat:@" %@ ", item.kindLabel];
+    cell.titleField.textColor = item.isSkipped ? [NSColor secondaryLabelColor] : [NSColor labelColor];
 
-    if (item.isLivePhoto) {
-        cell.badgeField.textColor = [NSColor systemPurpleColor];
-        cell.badgeField.layer.backgroundColor = [[NSColor systemPurpleColor] colorWithAlphaComponent:0.14].CGColor;
-    } else if (item.isVideo) {
-        cell.badgeField.textColor = [NSColor systemOrangeColor];
-        cell.badgeField.layer.backgroundColor = [[NSColor systemOrangeColor] colorWithAlphaComponent:0.14].CGColor;
+    if (item.isSkipped) {
+        cell.badgeField.stringValue = [NSString stringWithFormat:@" BỎ QUA · %@ ", item.kindLabel];
+        cell.badgeField.textColor = [NSColor systemYellowColor];
+        cell.badgeField.layer.backgroundColor = [[NSColor systemYellowColor] colorWithAlphaComponent:0.15].CGColor;
     } else {
-        cell.badgeField.textColor = [NSColor secondaryLabelColor];
-        cell.badgeField.layer.backgroundColor = [[NSColor secondaryLabelColor] colorWithAlphaComponent:0.12].CGColor;
+        cell.badgeField.stringValue = [NSString stringWithFormat:@" %@ ", item.kindLabel];
+        if (item.isLivePhoto) {
+            cell.badgeField.textColor = [NSColor systemPurpleColor];
+            cell.badgeField.layer.backgroundColor = [[NSColor systemPurpleColor] colorWithAlphaComponent:0.14].CGColor;
+        } else if (item.isVideo) {
+            cell.badgeField.textColor = [NSColor systemOrangeColor];
+            cell.badgeField.layer.backgroundColor = [[NSColor systemOrangeColor] colorWithAlphaComponent:0.14].CGColor;
+        } else {
+            cell.badgeField.textColor = [NSColor secondaryLabelColor];
+            cell.badgeField.layer.backgroundColor = [[NSColor secondaryLabelColor] colorWithAlphaComponent:0.12].CGColor;
+        }
     }
 
     NSString *dateStr = item.creationDate ? [self.rowDateFormatter stringFromDate:item.creationDate] : @"Không rõ ngày";

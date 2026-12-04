@@ -11,6 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, nullable) NSDate *creationDate;
 @property (nonatomic, assign) BOOL isLivePhoto;
 @property (nonatomic, assign) BOOL isVideo;
+@property (nonatomic, assign) BOOL isSkipped;
 @end
 
 @interface PhotoLibraryService : NSObject

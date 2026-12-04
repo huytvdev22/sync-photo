@@ -88,6 +88,8 @@
     NSMutableArray<NSPredicate *> *predicates = [NSMutableArray array];
     if (store.syncSinceDate) {
         [predicates addObject:[NSPredicate predicateWithFormat:@"creationDate >= %@", store.syncSinceDate]];
+    } else {
+        options.fetchLimit = 300;
     }
     if (store.includeVideos) {
         [predicates addObject:[NSPredicate predicateWithFormat:@"mediaType == %d OR mediaType == %d",
@@ -108,6 +110,10 @@
         if ([store isAssetSynced:asset.localIdentifier]) {
             return;
         }
+        BOOL isSkipped = [store isAssetSkipped:asset.localIdentifier];
+        if (isSkipped && !store.showSkippedAssets) {
+            return;
+        }
 
         PendingMediaItem *item = [[PendingMediaItem alloc] init];
         item.asset = asset;
@@ -116,6 +122,7 @@
         item.isLivePhoto = (asset.mediaType == PHAssetMediaTypeImage) &&
                            ((asset.mediaSubtypes & PHAssetMediaSubtypePhotoLive) != 0);
         item.isVideo = (asset.mediaType == PHAssetMediaTypeVideo);
+        item.isSkipped = isSkipped;
 
         if (item.isLivePhoto) {
             item.kindLabel = @"LIVE";

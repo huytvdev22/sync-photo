@@ -2,6 +2,7 @@
 
 @interface SyncStore ()
 @property (nonatomic, strong) NSMutableSet<NSString *> *mutableSyncedIDs;
+@property (nonatomic, strong) NSMutableSet<NSString *> *mutableSkippedIDs;
 @property (nonatomic, strong) NSURL *stateFileURL;
 @end
 
@@ -20,9 +21,11 @@
     self = [super init];
     if (self) {
         _mutableSyncedIDs = [NSMutableSet set];
+        _mutableSkippedIDs = [NSMutableSet set];
         _pendingConfirmationAssetIDs = @[];
         _excludeScreenshots = YES;
         _includeVideos = YES;
+        _showSkippedAssets = NO;
         _syncSinceDate = [NSDate date];
         _stateFileURL = [self resolveStateFileURL];
         [self load];
@@ -43,14 +46,26 @@
     return [self.mutableSyncedIDs copy];
 }
 
+- (NSSet<NSString *> *)skippedAssetIDs {
+    return [self.mutableSkippedIDs copy];
+}
+
 - (BOOL)isAssetSynced:(NSString *)localIdentifier {
     if (localIdentifier.length == 0) return NO;
     return [self.mutableSyncedIDs containsObject:localIdentifier];
 }
 
+- (BOOL)isAssetSkipped:(NSString *)localIdentifier {
+    if (localIdentifier.length == 0) return NO;
+    return [self.mutableSkippedIDs containsObject:localIdentifier];
+}
+
 - (void)markAssetsAsSynced:(NSArray<NSString *> *)localIdentifiers {
     if (localIdentifiers.count == 0) return;
     [self.mutableSyncedIDs addObjectsFromArray:localIdentifiers];
+    for (NSString *aid in localIdentifiers) {
+        [self.mutableSkippedIDs removeObject:aid];
+    }
 
     if (self.pendingConfirmationAssetIDs.count > 0) {
         NSSet *doneSet = [NSSet setWithArray:localIdentifiers];
@@ -65,8 +80,26 @@
     [self save];
 }
 
-- (void)resetSyncSinceDate:(NSDate *)date clearPending:(BOOL)clearPending {
-    self.syncSinceDate = date ?: [NSDate date];
+- (void)markAssetsAsSkipped:(NSArray<NSString *> *)localIdentifiers {
+    if (localIdentifiers.count == 0) return;
+    for (NSString *aid in localIdentifiers) {
+        if (![self.mutableSyncedIDs containsObject:aid]) {
+            [self.mutableSkippedIDs addObject:aid];
+        }
+    }
+    [self save];
+}
+
+- (void)restoreSkippedAssets:(NSArray<NSString *> *)localIdentifiers {
+    if (localIdentifiers.count == 0) return;
+    for (NSString *aid in localIdentifiers) {
+        [self.mutableSkippedIDs removeObject:aid];
+    }
+    [self save];
+}
+
+- (void)resetSyncSinceDate:(nullable NSDate *)date clearPending:(BOOL)clearPending {
+    self.syncSinceDate = date;
     if (clearPending) {
         self.pendingConfirmationAssetIDs = @[];
     }
@@ -76,7 +109,6 @@
 - (void)load {
     NSData *data = [NSData dataWithContentsOfURL:self.stateFileURL];
     if (!data) {
-        // Lần chạy đầu tiên: lưu mốc hiện tại để chỉ theo dõi ảnh mới phát sinh về sau.
         [self save];
         return;
     }
@@ -88,10 +120,13 @@
     }
 
     NSDictionary *dict = (NSDictionary *)obj;
-    NSNumber *ts = dict[@"syncSinceTimestamp"];
+    id ts = dict[@"syncSinceTimestamp"];
     if ([ts isKindOfClass:[NSNumber class]]) {
-        self.syncSinceDate = [NSDate dateWithTimeIntervalSince1970:ts.doubleValue];
+        self.syncSinceDate = [NSDate dateWithTimeIntervalSince1970:((NSNumber *)ts).doubleValue];
+    } else if (ts == [NSNull null]) {
+        self.syncSinceDate = nil;
     }
+
     NSNumber *exclShot = dict[@"excludeScreenshots"];
     if ([exclShot isKindOfClass:[NSNumber class]]) {
         self.excludeScreenshots = exclShot.boolValue;
@@ -100,6 +135,11 @@
     if ([incVid isKindOfClass:[NSNumber class]]) {
         self.includeVideos = incVid.boolValue;
     }
+    NSNumber *showSkipped = dict[@"showSkippedAssets"];
+    if ([showSkipped isKindOfClass:[NSNumber class]]) {
+        self.showSkippedAssets = showSkipped.boolValue;
+    }
+
     NSArray *synced = dict[@"syncedAssetIDs"];
     if ([synced isKindOfClass:[NSArray class]]) {
         for (id item in synced) {
@@ -108,6 +148,16 @@
             }
         }
     }
+
+    NSArray *skipped = dict[@"skippedAssetIDs"];
+    if ([skipped isKindOfClass:[NSArray class]]) {
+        for (id item in skipped) {
+            if ([item isKindOfClass:[NSString class]] && ![self.mutableSyncedIDs containsObject:item]) {
+                [self.mutableSkippedIDs addObject:item];
+            }
+        }
+    }
+
     NSArray *pending = dict[@"pendingConfirmationAssetIDs"];
     if ([pending isKindOfClass:[NSArray class]]) {
         NSMutableArray<NSString *> *validPending = [NSMutableArray array];
@@ -121,12 +171,15 @@
 }
 
 - (void)save {
+    id tsValue = self.syncSinceDate ? @(self.syncSinceDate.timeIntervalSince1970) : [NSNull null];
     NSDictionary *payload = @{
-        @"version": @1,
-        @"syncSinceTimestamp": @(self.syncSinceDate.timeIntervalSince1970),
+        @"version": @2,
+        @"syncSinceTimestamp": tsValue,
         @"excludeScreenshots": @(self.excludeScreenshots),
         @"includeVideos": @(self.includeVideos),
+        @"showSkippedAssets": @(self.showSkippedAssets),
         @"syncedAssetIDs": self.mutableSyncedIDs.allObjects ?: @[],
+        @"skippedAssetIDs": self.mutableSkippedIDs.allObjects ?: @[],
         @"pendingConfirmationAssetIDs": self.pendingConfirmationAssetIDs ?: @[],
     };
 
