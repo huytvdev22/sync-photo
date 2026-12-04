@@ -19,12 +19,24 @@
 
 ## Yêu cầu
 
-* macOS 14.0 trở lên
-* Xcode Command Line Tools (có `clang` và `codesign`)
+* macOS 14.0 trở lên (hỗ trợ cả **Apple Silicon `arm64`** và **Intel `x86_64`** — Universal Binary)
+* Để tự build từ source: Xcode Command Line Tools (`clang`, `codesign`)
 
-## Build và cài đặt
+## Cài đặt nhanh từ GitHub Releases (khuyên dùng cho máy Mac khác)
 
-Build ứng dụng vào `build/SyncPhoto.app`:
+1. Tải file `SyncPhoto-vX.Y.Z-macOS.dmg` ở mục **Releases** trên GitHub.
+2. Mở file `.dmg` và kéo thả `SyncPhoto.app` vào thư mục `Applications`.
+3. Do ứng dụng ký ad-hoc (chưa có chứng chỉ Apple Developer trả phí), lần đầu mở macOS có thể cảnh báo không xác minh được nhà phát triển. Mở Terminal và chạy:
+
+```zsh
+xattr -cr /Applications/SyncPhoto.app
+```
+
+*(Hoặc vào **System Settings → Privacy & Security** bấm **Open Anyway**).*
+
+## Build từ mã nguồn và đóng gói
+
+Build ứng dụng Universal (`arm64` + `x86_64`) vào `build/SyncPhoto.app`:
 
 ```zsh
 ./build.sh
@@ -36,6 +48,12 @@ Cài đặt cố định vào `/Applications/SyncPhoto.app`:
 ```zsh
 ./build.sh --install
 open /Applications/SyncPhoto.app
+```
+
+Đóng gói file cài `.dmg` và `.zip` tại máy:
+
+```zsh
+./scripts/package_release.sh v1.0.0
 ```
 
 ## Hướng dẫn sử dụng

@@ -1,0 +1,86 @@
+name: Build & Release macOS App
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Phiên bản phát hành (ví dụ: v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build Universal macOS (.dmg & .zip)
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Xác định phiên bản phát hành
+        id: meta
+        shell: zsh
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ inputs.version }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Build Universal Binary (arm64 + x86_64) & đóng gói DMG/ZIP
+        shell: zsh
+        run: |
+          chmod +x build.sh scripts/package_release.sh
+          ./scripts/package_release.sh "${{ steps.meta.outputs.tag }}"
+
+      - name: Tạo nội dung Release Notes
+        shell: zsh
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          cat << 'EOF' > release-notes.md
+          ## SyncPhoto __TAG__ (macOS Universal: Apple Silicon & Intel)
+
+          Ứng dụng Menu Bar nhỏ gọn cho macOS giúp theo dõi ảnh mới trong Apple Photos (bao gồm ảnh chụp FaceTime Live Photo) và gửi nhanh qua AirDrop sang iPhone mà vẫn giữ nguyên **Live Photo** cùng metadata/EXIF cho Google Photos.
+
+          ### Có gì trong bản phát hành này
+          - Hỗ trợ cả **Apple Silicon (`arm64`)** và **Intel (`x86_64`)** (Universal Binary), macOS 14.0+.
+          - Kèm sẵn **App Icon** và đóng gói bộ cài **`.dmg`** (kéo-thả vào `Applications`) cùng file **`.zip`**.
+          - Đóng gói Live Photo thành chuẩn `.pvt` để iPhone nhận đủ cặp ảnh + video chuyển động.
+          - Xem trước danh sách ảnh, tick chọn từng ảnh, bỏ qua hoặc hiển thị & khôi phục ảnh đã bỏ qua.
+          - Banner tự xác nhận sau khi gửi qua AirDrop để không bỏ sót ảnh nếu truyền thất bại.
+
+          ### Hướng dẫn cài đặt trên máy Mac
+          1. Tải file **`SyncPhoto-__TAG__-macOS.dmg`** bên dưới, mở lên và kéo **`SyncPhoto.app`** vào thư mục **`Applications`**.
+          2. Vì ứng dụng ký ad-hoc (chưa có chứng chỉ Apple Developer trả phí), lần đầu mở macOS có thể chặn Gatekeeper. Hãy chạy lệnh sau trong Terminal để mở khoá:
+             ```zsh
+             xattr -cr /Applications/SyncPhoto.app
+             ```
+             *(Hoặc vào **System Settings → Privacy & Security** và bấm **Open Anyway**).*
+          3. Mở **SyncPhoto** từ Applications và cấp quyền **Allow Full Access** cho Photos.
+          EOF
+          sed -i '' "s/__TAG__/${TAG}/g" release-notes.md
+
+      - name: Phát hành lên GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: zsh
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          DMG="build/SyncPhoto-${TAG}-macOS.dmg"
+          ZIP="build/SyncPhoto-${TAG}-macOS.zip"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" "$ZIP" --clobber
+            gh release edit "$TAG" --title "SyncPhoto ${TAG}" --notes-file release-notes.md
+          else
+            gh release create "$TAG" "$DMG" "$ZIP" \
+              --title "SyncPhoto ${TAG}" \
+              --notes-file release-notes.md
+          fi

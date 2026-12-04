@@ -6,13 +6,22 @@ BUILD_DIR="$ROOT_DIR/build"
 APP_DIR="$BUILD_DIR/SyncPhoto.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
+RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
 rm -rf "$APP_DIR"
-mkdir -p "$MACOS_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "$ROOT_DIR/resources/Info.plist" "$CONTENTS_DIR/Info.plist"
+if [[ -f "$ROOT_DIR/resources/AppIcon.icns" ]]; then
+  cp "$ROOT_DIR/resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
+fi
 
-clang -fobjc-arc -Wall -Wextra -Werror -O2 \
+if [[ -n "${SYNC_PHOTO_VERSION:-}" ]]; then
+  plutil -replace CFBundleShortVersionString -string "${SYNC_PHOTO_VERSION#v}" "$CONTENTS_DIR/Info.plist"
+fi
+
+clang -arch arm64 -arch x86_64 \
+  -fobjc-arc -Wall -Wextra -Werror -O2 \
   -mmacosx-version-min=14.0 \
   -I"$ROOT_DIR/src" \
   -framework Cocoa \
@@ -29,7 +38,8 @@ clang -fobjc-arc -Wall -Wextra -Werror -O2 \
 
 codesign --force --deep --sign - "$APP_DIR"
 
-echo "Build thành công: $APP_DIR"
+echo "Build thành công (Universal): $APP_DIR"
+lipo -info "$MACOS_DIR/SyncPhoto"
 
 if [[ "${1:-}" == "--install" ]]; then
   pkill -x SyncPhoto 2>/dev/null || true
