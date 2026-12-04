@@ -8,6 +8,7 @@
 @interface PhotoLibraryService () <PHPhotoLibraryChangeObserver>
 @property (nonatomic, strong) PHCachingImageManager *imageManager;
 @property (nonatomic, strong) NSCache<NSString *, NSImage *> *thumbnailCache;
+@property (nonatomic, strong) NSCache<NSString *, NSNumber *> *durationCache;
 @property (nonatomic, assign) BOOL isObserving;
 @property (nonatomic, strong, nullable) dispatch_block_t pendingReloadBlock;
 @end
@@ -29,6 +30,8 @@
         _imageManager = [[PHCachingImageManager alloc] init];
         _thumbnailCache = [[NSCache alloc] init];
         _thumbnailCache.countLimit = 250;
+        _durationCache = [[NSCache alloc] init];
+        _durationCache.countLimit = 250;
     }
     return self;
 }
@@ -100,9 +103,8 @@
         [url getResourceValue:&created forKey:NSURLCreationDateKey error:nil];
         [url getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
 
-        AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:url options:nil];
-        NSTimeInterval dur = CMTimeGetSeconds(avAsset.duration);
-        if (isnan(dur) || dur < 0) dur = 0;
+        NSNumber *cachedDur = [self.durationCache objectForKey:itemID];
+        NSTimeInterval dur = cachedDur ? cachedDur.doubleValue : -1.0;
 
         PendingMediaItem *item = [[PendingMediaItem alloc] init];
         item.recordingFileURL = url;
@@ -215,10 +217,16 @@
         NSString *cacheKey = item.localIdentifier;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:url options:nil];
+            CMTime durTime = [avAsset duration];
+            double dur = CMTimeGetSeconds(durTime);
+            if (!isnan(dur) && dur >= 0) {
+                [self.durationCache setObject:@(dur) forKey:cacheKey];
+                item.durationSeconds = dur;
+            }
             AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:avAsset];
             gen.appliesPreferredTrackTransform = YES;
             gen.maximumSize = targetSize;
-            CMTime reqTime = CMTimeMakeWithSeconds(MIN(0.5, MAX(0.0, item.durationSeconds * 0.2)), 600);
+            CMTime reqTime = CMTimeMakeWithSeconds(MIN(0.5, MAX(0.0, dur > 0 ? dur * 0.2 : 0.0)), 600);
             NSError *err = nil;
             #pragma clang diagnostic push
             #pragma clang diagnostic ignored "-Wdeprecated-declarations"

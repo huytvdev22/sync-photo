@@ -50,10 +50,10 @@ jobs:
           Ứng dụng Menu Bar nhỏ gọn cho macOS giúp theo dõi ảnh mới trong Apple Photos (bao gồm ảnh chụp FaceTime Live Photo) và gửi nhanh qua AirDrop sang iPhone mà vẫn giữ nguyên **Live Photo** cùng metadata/EXIF cho Google Photos.
 
           ### Có gì mới trong bản phát hành __TAG__
-          - **Quay cửa sổ FaceTime kèm ghi âm 2 chiều:** Quay riêng cửa sổ FaceTime (hoặc cửa sổ bất kỳ) hỗ trợ kéo to/nhỏ không gãy khung hình (`720p`/`1080p`), trộn 2 chiều System Audio + Microphone thành 1 track AAC chuẩn iPhone/Google Photos.
-          - **Cửa sổ Mini Preview & chỉnh âm lượng realtime:** Xem trước cửa sổ sắp quay, chọn thiết bị Mic (tránh ép AirPods sang Hands-Free), kéo thanh **Âm lượng App / Mic (`0% – 200%`)** ngay trong lúc đang quay (mặc định tắt Auto-Ducking).
-          - **Xem lại video & mở nhanh từ Menu Bar:** Nút **`Mở video vừa quay`** trên cửa sổ Quay, nút **`▶`** trên từng dòng `REC` trong danh sách, và **click chuột phải** lên icon Menu Bar để mở nhanh cửa sổ Quay hoặc dừng quay.
-          - **Hỏi trước khi xoá file tạm:** Video quay lưu trong `Recordings/` hiện ngay trên đầu danh sách; sau khi gửi AirDrop và bấm **Đã nhận**, app hỏi xác nhận xoá cho nhẹ ổ Mac hay giữ lại.
+          - **Hỗ trợ quay video Dọc & Tự động theo chiều cửa sổ:** 4 chế độ khung hình (*Tự động theo cửa sổ 720p / 1080p*, *Cố định Ngang 16:9*, *Cố định Dọc 9:16*). Khi cửa sổ FaceTime ở dạng dọc (gọi từ iPhone), video tự động xuất đúng khung dọc không bị viền đen hai bên.
+          - **Đồng bộ Menu Bar & chống treo khi dừng quay:** Đồng bộ trạng thái quay theo một nguồn duy nhất qua notification, đưa thao tác dừng mic sang nền + thêm timeout an toàn, hỗ trợ phím tắt **`Cmd + Q`** để thoát app nhanh gọn từ mọi cửa sổ.
+          - **Quay cửa sổ FaceTime kèm ghi âm 2 chiều:** Thu System Audio cấp Display + Microphone trộn thành 1 track AAC chuẩn iPhone/Google Photos, kéo thanh **Âm lượng App / Mic (`0% – 200%`)** realtime (mặc định tắt Auto-Ducking).
+          - **Xem lại video & mở nhanh từ Menu Bar:** Nút **`Mở video vừa quay`** trên cửa sổ Quay, nút **`▶`** trên từng dòng `REC`, **click chuột phải** lên icon Menu Bar để mở nhanh cửa sổ Quay hoặc dừng quay, và hỏi xác nhận trước khi xoá file tạm sau khi AirDrop xong.
           - **Đồng bộ ảnh & Live Photo:** Theo dõi Photos realtime, đóng gói Live Photo chuẩn `.pvt` giữ nguyên EXIF, hỗ trợ Universal Binary (**Apple Silicon `arm64`** & **Intel `x86_64`**), macOS 14.0+.
 
           ### Hướng dẫn cài đặt trên máy Mac

@@ -14,14 +14,14 @@
 
 @property (nonatomic, assign) NSUInteger lastPendingCount;
 @property (nonatomic, assign) BOOL lastHasPendingConfirmation;
-@property (nonatomic, assign) BOOL isRecordingActive;
-@property (nonatomic, assign) NSTimeInterval recordingElapsed;
 @end
 
 @implementation AppDelegate
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+
+    [self setupMainMenuForShortcuts];
 
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
     NSStatusBarButton *btn = self.statusItem.button;
@@ -49,12 +49,35 @@
     self.popover.animates = YES;
     self.popover.contentViewController = self.popoverVC;
 
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(onRecorderDidUpdate:)
+                                                 name:SyncPhotoRecorderDidUpdateNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(onRecorderDidFinish:)
+                                                 name:SyncPhotoRecorderDidFinishNotification
+                                               object:nil];
+
     // Trigger loadView/viewDidLoad sớm để bắt đầu theo dõi Photos và cập nhật badge ngay khi mở app.
     (void)self.popoverVC.view;
 }
 
+- (void)setupMainMenuForShortcuts {
+    NSMenu *mainMenu = [[NSMenu alloc] init];
+    NSMenuItem *appItem = [[NSMenuItem alloc] init];
+    [mainMenu addItem:appItem];
+    NSMenu *appMenu = [[NSMenu alloc] init];
+    [appMenu addItem:[[NSMenuItem alloc] initWithTitle:@"Thoát SyncPhoto"
+                                                action:@selector(terminate:)
+                                         keyEquivalent:@"q"]];
+    [appItem setSubmenu:appMenu];
+    [NSApp setMainMenu:mainMenu];
+}
+
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [[ScreenRecorderService sharedService] forceStopForTermination];
     [self stopGlobalClickMonitor];
 }
 
@@ -89,8 +112,9 @@
     openRecItem.target = self;
     [menu addItem:openRecItem];
 
-    if (self.isRecordingActive) {
-        NSInteger sec = (NSInteger)self.recordingElapsed;
+    ScreenRecorderService *rec = [ScreenRecorderService sharedService];
+    if (rec.isRecording && !rec.isStopping) {
+        NSInteger sec = (NSInteger)rec.elapsedSeconds;
         NSString *stopTitle = [NSString stringWithFormat:@"■ Dừng quay (%02ld:%02ld)",
                                (long)(sec / 60), (long)(sec % 60)];
         NSMenuItem *stopItem = [[NSMenuItem alloc] initWithTitle:stopTitle
@@ -178,8 +202,14 @@
     NSStatusBarButton *btn = self.statusItem.button;
     if (!btn) return;
 
-    if (self.isRecordingActive) {
-        NSInteger sec = (NSInteger)self.recordingElapsed;
+    // Luôn đọc trực tiếp trạng thái thực từ ScreenRecorderService để không bao giờ bị lệch với cửa sổ Quay
+    ScreenRecorderService *rec = [ScreenRecorderService sharedService];
+    if (rec.isStopping) {
+        btn.title = @" Đang lưu...";
+        return;
+    }
+    if (rec.isRecording) {
+        NSInteger sec = (NSInteger)rec.elapsedSeconds;
         btn.title = [NSString stringWithFormat:@" ● %02ld:%02ld", (long)(sec / 60), (long)(sec % 60)];
         return;
     }
@@ -192,6 +222,22 @@
         btn.title = [NSString stringWithFormat:@" %lu", (unsigned long)self.lastPendingCount];
     } else {
         btn.title = btn.image ? @"" : @"SyncPhoto";
+    }
+}
+
+#pragma mark - Recorder Notifications
+
+- (void)onRecorderDidUpdate:(NSNotification *)note {
+    (void)note;
+    [self refreshStatusBarTitle];
+}
+
+- (void)onRecorderDidFinish:(NSNotification *)note {
+    [self refreshStatusBarTitle];
+    [self.popoverVC reloadDataAndNotify];
+    NSURL *fileURL = note.userInfo[@"fileURL"];
+    if (fileURL && !self.popover.isShown) {
+        [self showPopover];
     }
 }
 
@@ -228,28 +274,24 @@
 }
 
 - (void)popoverDidUpdateRecordingState:(BOOL)isRecording elapsed:(NSTimeInterval)elapsed {
-    self.isRecordingActive = isRecording;
-    self.recordingElapsed = elapsed;
+    (void)isRecording; (void)elapsed;
     [self refreshStatusBarTitle];
 }
 
 #pragma mark - RecorderPreviewWindowDelegate
 
 - (void)recorderWindowDidStartRecording {
-    [self.popoverVC updateRecordingBannerWithState:YES elapsed:0.0];
+    [self refreshStatusBarTitle];
 }
 
 - (void)recorderWindowDidUpdateElapsed:(NSTimeInterval)elapsed {
-    [self.popoverVC updateRecordingBannerWithState:YES elapsed:elapsed];
+    (void)elapsed;
+    [self refreshStatusBarTitle];
 }
 
 - (void)recorderWindowDidFinishWithFileURL:(nullable NSURL *)fileURL error:(nullable NSError *)error {
-    (void)error;
-    [self.popoverVC updateRecordingBannerWithState:NO elapsed:0.0];
-    [self.popoverVC reloadDataAndNotify];
-    if (fileURL) {
-        [self showPopover];
-    }
+    (void)fileURL; (void)error;
+    [self refreshStatusBarTitle];
 }
 
 @end

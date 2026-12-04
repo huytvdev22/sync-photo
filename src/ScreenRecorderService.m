@@ -6,6 +6,9 @@
 #import <os/lock.h>
 #import <math.h>
 
+NSNotificationName const SyncPhotoRecorderDidUpdateNotification = @"SyncPhotoRecorderDidUpdateNotification";
+NSNotificationName const SyncPhotoRecorderDidFinishNotification = @"SyncPhotoRecorderDidFinishNotification";
+
 #pragma mark - Ring Buffer
 
 typedef struct {
@@ -121,6 +124,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
 @property (nonatomic, assign) BOOL sessionStarted;
 @property (nonatomic, assign) BOOL enableMic;
 @property (nonatomic, assign) BOOL autoDucking;
+@property (nonatomic, assign) BOOL didFinalizeCurrentRun;
 @property (nonatomic, assign) double currentSysLevel;
 @property (nonatomic, assign) double currentMicLevel;
 @property (nonatomic, assign) CFAbsoluteTime lastPreviewTime;
@@ -228,14 +232,61 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
     return disc.devices ?: @[];
 }
 
+static size_t sp_round_even4(double value) {
+    size_t rounded = (size_t)llround(MAX(320.0, value));
+    rounded = (rounded + 2) & ~(size_t)3;
+    return MAX((size_t)320, rounded);
+}
+
++ (CGSize)outputSizeForWindow:(SCWindow *)window frameMode:(SyncPhotoRecorderFrameMode)frameMode {
+    if (frameMode == SyncPhotoRecorderFrameModeLandscape720p) {
+        return CGSizeMake(1280, 720);
+    }
+    if (frameMode == SyncPhotoRecorderFrameModePortrait720p) {
+        return CGSizeMake(720, 1280);
+    }
+
+    BOOL is1080 = (frameMode == SyncPhotoRecorderFrameModeAuto1080p);
+    double longMax = is1080 ? 1920.0 : 1280.0;
+    double shortTarget = is1080 ? 1080.0 : 720.0;
+
+    double winW = MAX(1.0, window ? window.frame.size.width : 1280.0);
+    double winH = MAX(1.0, window ? window.frame.size.height : 720.0);
+
+    if (winH > winW) {
+        // Cửa sổ dọc (ví dụ FaceTime gọi iPhone)
+        double h = shortTarget * (winH / winW);
+        if (h <= longMax) {
+            return CGSizeMake(sp_round_even4(shortTarget), sp_round_even4(h));
+        }
+        double w = longMax * (winW / winH);
+        return CGSizeMake(sp_round_even4(w), sp_round_even4(longMax));
+    }
+
+    // Cửa sổ ngang
+    double h = longMax * (winH / winW);
+    if (h <= shortTarget) {
+        return CGSizeMake(sp_round_even4(longMax), sp_round_even4(h));
+    }
+    double w = shortTarget * (winW / winH);
+    return CGSizeMake(sp_round_even4(w), sp_round_even4(shortTarget));
+}
+
 - (void)capturePreviewForWindow:(SCWindow *)window
-                           size:(CGSize)size
+                      frameMode:(SyncPhotoRecorderFrameMode)frameMode
                      completion:(void (^)(NSImage * _Nullable image))completion {
     if (!window || !completion) return;
+    CGSize outSize = [ScreenRecorderService outputSizeForWindow:window frameMode:frameMode];
+    // Thu nhỏ giữ đúng tỷ lệ cho khung preview
+    double scale = MIN(640.0 / MAX(1.0, outSize.width), 360.0 / MAX(1.0, outSize.height));
+    scale = MIN(1.0, MAX(0.25, scale));
+    size_t prevW = MAX(120, (size_t)llround(outSize.width * scale));
+    size_t prevH = MAX(120, (size_t)llround(outSize.height * scale));
+
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
-    cfg.width = (size_t)MAX(160, size.width * 2);
-    cfg.height = (size_t)MAX(90, size.height * 2);
+    cfg.width = prevW;
+    cfg.height = prevH;
     cfg.scalesToFit = YES;
     cfg.preservesAspectRatio = YES;
     cfg.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
@@ -246,7 +297,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
                                   configuration:cfg
                               completionHandler:^(CGImageRef _Nullable image, NSError * _Nullable error) {
         (void)error;
-        NSImage *nsImg = image ? [[NSImage alloc] initWithCGImage:image size:size] : nil;
+        NSImage *nsImg = image ? [[NSImage alloc] initWithCGImage:image size:NSMakeSize(CGImageGetWidth(image), CGImageGetHeight(image))] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             completion(nsImg);
         });
@@ -260,7 +311,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
                    micDevice:(nullable AVCaptureDevice *)micDevice
                    enableMic:(BOOL)enableMic
                  autoDucking:(BOOL)autoDucking
-             resolution1080p:(BOOL)resolution1080p {
+                   frameMode:(SyncPhotoRecorderFrameMode)frameMode {
     if (self.isRecording || self.isStopping || !window) return;
 
     self.enableMic = enableMic;
@@ -272,7 +323,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
             [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     self.enableMic = granted;
-                    [self beginCaptureWithWindow:window display:display micDevice:micDevice resolution1080p:resolution1080p];
+                    [self beginCaptureWithWindow:window display:display micDevice:micDevice frameMode:frameMode];
                 });
             }];
             return;
@@ -281,7 +332,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
         }
     }
 
-    [self beginCaptureWithWindow:window display:display micDevice:micDevice resolution1080p:resolution1080p];
+    [self beginCaptureWithWindow:window display:display micDevice:micDevice frameMode:frameMode];
 }
 
 - (NSString *)sanitizedAppPrefix:(SCWindow *)win {
@@ -300,7 +351,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
 - (void)beginCaptureWithWindow:(SCWindow *)win
                        display:(nullable SCDisplay *)display
                      micDevice:(nullable AVCaptureDevice *)micDevice
-               resolution1080p:(BOOL)resolution1080p {
+                     frameMode:(SyncPhotoRecorderFrameMode)frameMode {
     NSURL *recDir = [[SyncStore sharedStore] recordingsDirectoryURL];
     NSString *prefix = [self sanitizedAppPrefix:win];
     NSString *stamp = [self.filenameFormatter stringFromDate:[NSDate date]];
@@ -308,9 +359,10 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
     NSURL *outURL = [recDir URLByAppendingPathComponent:fileName];
     [[NSFileManager defaultManager] removeItemAtURL:outURL error:nil];
 
-    size_t outW = resolution1080p ? 1920 : 1280;
-    size_t outH = resolution1080p ? 1080 : 720;
-    NSInteger bitrate = resolution1080p ? 6000000 : 4000000;
+    CGSize outSize = [ScreenRecorderService outputSizeForWindow:win frameMode:frameMode];
+    size_t outW = (size_t)outSize.width;
+    size_t outH = (size_t)outSize.height;
+    NSInteger bitrate = (MAX(outW, outH) >= 1600) ? 6000000 : 4000000;
 
     NSError *writerErr = nil;
     AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:outURL fileType:AVFileTypeMPEG4 error:&writerErr];
@@ -356,6 +408,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
     self.audioInput = aInput;
     self.outputURL = outURL;
     self.sessionStarted = NO;
+    self.didFinalizeCurrentRun = NO;
     self.currentSysLevel = 0.0;
     self.currentMicLevel = 0.0;
     sp_ring_clear(self.micRing);
@@ -427,6 +480,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
 
         dispatch_async(dispatch_get_main_queue(), ^{
             self.isRecording = YES;
+            self.isStopping = NO;
             self.elapsedSeconds = 0.0;
             self.startDate = [NSDate date];
             self.tickTimer = [NSTimer scheduledTimerWithTimeInterval:0.2
@@ -437,6 +491,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
             if ([self.delegate respondsToSelector:@selector(recorderDidStart)]) {
                 [self.delegate recorderDidStart];
             }
+            [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidUpdateNotification object:self];
         });
     }];
 }
@@ -470,12 +525,18 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
 }
 
 - (void)stopMicSession {
-    if (self.micSession) {
-        [self.micSession stopRunning];
-        self.micSession = nil;
-    }
+    AVCaptureSession *session = self.micSession;
+    self.micSession = nil;
     self.currentMicLevel = 0.0;
     self.currentSysLevel = 0.0;
+    if (session) {
+        // Đưa stopRunning ra background queue để không bao giờ block Main Thread khi tắt app hoặc dừng quay
+        dispatch_async(self.micQueue, ^{
+            if (session.isRunning) {
+                [session stopRunning];
+            }
+        });
+    }
 }
 
 - (void)stopRecording {
@@ -483,6 +544,8 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
     self.isStopping = YES;
     [self.tickTimer invalidate];
     self.tickTimer = nil;
+
+    [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidUpdateNotification object:self];
 
     [self stopMicSession];
 
@@ -506,9 +569,43 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
             dispatch_group_leave(stopGroup);
         }];
     }
+
+    __weak typeof(self) weakSelf = self;
     dispatch_group_notify(stopGroup, dispatch_get_main_queue(), ^{
-        [self finalizeWriter];
+        [weakSelf triggerFinalizeOnce];
     });
+
+    // Timeout an toàn 2.5s phòng trường hợp ScreenCaptureKit không gọi stopCapture callback
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf triggerFinalizeOnce];
+    });
+}
+
+- (void)triggerFinalizeOnce {
+    if (self.didFinalizeCurrentRun) return;
+    self.didFinalizeCurrentRun = YES;
+    [self finalizeWriter];
+}
+
+- (void)forceStopForTermination {
+    [self.tickTimer invalidate];
+    self.tickTimer = nil;
+    self.isRecording = NO;
+    self.isStopping = NO;
+    AVCaptureSession *session = self.micSession;
+    self.micSession = nil;
+    if (session && session.isRunning) {
+        dispatch_async(self.micQueue, ^{
+            [session stopRunning];
+        });
+    }
+    SCStream *vStream = self.videoStream;
+    SCStream *aStream = self.audioStream;
+    self.videoStream = nil;
+    self.audioStream = nil;
+    if (vStream) [vStream stopCaptureWithCompletionHandler:nil];
+    if (aStream) [aStream stopCaptureWithCompletionHandler:nil];
 }
 
 - (void)finalizeWriter {
@@ -536,16 +633,30 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
         [self.videoInput markAsFinished];
         [self.audioInput markAsFinished];
 
+        __block BOOL didCompleteFinish = NO;
+        __weak typeof(self) weakSelf = self;
         [writer finishWritingWithCompletionHandler:^{
-            BOOL ok = (writer.status == AVAssetWriterStatusCompleted);
-            NSError *err = writer.error;
-            if (!ok && outURL) {
-                [[NSFileManager defaultManager] removeItemAtURL:outURL error:nil];
-            }
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self notifyFinishWithURL:(ok ? outURL : nil) error:(ok ? nil : err)];
+                if (didCompleteFinish) return;
+                didCompleteFinish = YES;
+                BOOL ok = (writer.status == AVAssetWriterStatusCompleted);
+                NSError *err = writer.error;
+                if (!ok && outURL) {
+                    [[NSFileManager defaultManager] removeItemAtURL:outURL error:nil];
+                }
+                [weakSelf notifyFinishWithURL:(ok ? outURL : nil) error:(ok ? nil : err)];
             });
         }];
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (didCompleteFinish) return;
+            didCompleteFinish = YES;
+            NSError *timeoutErr = [NSError errorWithDomain:@"SyncPhoto"
+                                                      code:504
+                                                  userInfo:@{NSLocalizedDescriptionKey: @"Quá thời gian hoàn tất ghi file MP4."}];
+            [weakSelf notifyFinishWithURL:nil error:timeoutErr];
+        });
     });
 }
 
@@ -560,17 +671,24 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
     if ([self.delegate respondsToSelector:@selector(recorderDidFinishWithFileURL:error:)]) {
         [self.delegate recorderDidFinishWithFileURL:fileURL error:error];
     }
+
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    if (fileURL) info[@"fileURL"] = fileURL;
+    if (error) info[@"error"] = error;
+    [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidUpdateNotification object:self];
+    [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidFinishNotification object:self userInfo:info];
 }
 
 - (void)onTickTimer:(NSTimer *)timer {
     (void)timer;
-    if (!self.startDate) return;
+    if (!self.startDate || !self.isRecording || self.isStopping) return;
     self.elapsedSeconds = [[NSDate date] timeIntervalSinceDate:self.startDate];
     if ([self.delegate respondsToSelector:@selector(recorderDidUpdateElapsed:sysLevel:micLevel:)]) {
         [self.delegate recorderDidUpdateElapsed:self.elapsedSeconds
                                        sysLevel:self.currentSysLevel
                                        micLevel:self.currentMicLevel];
     }
+    [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidUpdateNotification object:self];
 }
 
 #pragma mark - Mic Capture Delegate
@@ -632,7 +750,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                 CIImage *ci = [CIImage imageWithCVPixelBuffer:imgBuf];
                 CGImageRef cgImg = [self.previewCIContext createCGImage:ci fromRect:ci.extent];
                 if (cgImg) {
-                    NSImage *nsImg = [[NSImage alloc] initWithCGImage:cgImg size:NSMakeSize(320, 180)];
+                    NSImage *nsImg = [[NSImage alloc] initWithCGImage:cgImg size:NSMakeSize(CGImageGetWidth(cgImg), CGImageGetHeight(cgImg))];
                     CGImageRelease(cgImg);
                     dispatch_async(dispatch_get_main_queue(), ^{
                         if (self.isRecording) {

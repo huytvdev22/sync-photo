@@ -165,10 +165,47 @@
         [weakSelf reloadDataAndNotify];
     };
 
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(onRecorderStateDidUpdate:)
+                                                 name:SyncPhotoRecorderDidUpdateNotification
+                                               object:nil];
+
+    [self syncRecorderHeaderFromService];
+
     [[PhotoLibraryService sharedService] requestAuthorizationWithCompletion:^(BOOL authorized, PHAuthorizationStatus status) {
         (void)authorized; (void)status;
         [weakSelf reloadDataAndNotify];
     }];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)onRecorderStateDidUpdate:(NSNotification *)note {
+    (void)note;
+    [self syncRecorderHeaderFromService];
+}
+
+- (void)syncRecorderHeaderFromService {
+    ScreenRecorderService *rec = [ScreenRecorderService sharedService];
+    if (rec.isStopping) {
+        self.recordActionButton.title = @"Đang lưu...";
+        self.recordActionButton.enabled = NO;
+        self.recordActionButton.contentTintColor = [NSColor systemOrangeColor];
+        self.openRecorderWindowButton.hidden = NO;
+    } else if (rec.isRecording) {
+        NSInteger sec = (NSInteger)rec.elapsedSeconds;
+        self.recordActionButton.title = [NSString stringWithFormat:@"■ Dừng %02ld:%02ld", (long)(sec / 60), (long)(sec % 60)];
+        self.recordActionButton.enabled = YES;
+        self.recordActionButton.contentTintColor = [NSColor systemRedColor];
+        self.openRecorderWindowButton.hidden = NO;
+    } else {
+        self.recordActionButton.title = @"● Quay";
+        self.recordActionButton.enabled = YES;
+        self.recordActionButton.contentTintColor = nil;
+        self.openRecorderWindowButton.hidden = YES;
+    }
 }
 
 - (void)buildUI {
@@ -421,17 +458,8 @@
 #pragma mark - Reload & UI State
 
 - (void)updateRecordingBannerWithState:(BOOL)isRecording elapsed:(NSTimeInterval)elapsed {
-    if (isRecording) {
-        NSInteger sec = (NSInteger)elapsed;
-        self.recordActionButton.title = [NSString stringWithFormat:@"■ Dừng %02ld:%02ld", (long)(sec / 60), (long)(sec % 60)];
-        self.recordActionButton.contentTintColor = [NSColor systemRedColor];
-        self.openRecorderWindowButton.hidden = NO;
-    } else {
-        self.recordActionButton.title = @"● Quay";
-        self.recordActionButton.contentTintColor = nil;
-        self.openRecorderWindowButton.hidden = YES;
-    }
-    [self.delegate popoverDidUpdateRecordingState:isRecording elapsed:elapsed];
+    (void)isRecording; (void)elapsed;
+    [self syncRecorderHeaderFromService];
 }
 
 - (void)reloadDataAndNotify {
@@ -1025,10 +1053,14 @@
 
     NSString *dateStr = item.creationDate ? [self.rowDateFormatter stringFromDate:item.creationDate] : @"Không rõ ngày";
     if (item.isRecordingItem) {
-        NSInteger durSec = (NSInteger)llround(item.durationSeconds);
         double mb = (double)item.fileSizeBytes / (1024.0 * 1024.0);
-        cell.subtitleField.stringValue = [NSString stringWithFormat:@"%@ · %02ld:%02ld · %.1f MB",
-                                          dateStr, (long)(durSec / 60), (long)(durSec % 60), mb];
+        if (item.durationSeconds >= 0) {
+            NSInteger durSec = (NSInteger)llround(item.durationSeconds);
+            cell.subtitleField.stringValue = [NSString stringWithFormat:@"%@ · %02ld:%02ld · %.1f MB",
+                                              dateStr, (long)(durSec / 60), (long)(durSec % 60), mb];
+        } else {
+            cell.subtitleField.stringValue = [NSString stringWithFormat:@"%@ · MP4 · %.1f MB", dateStr, mb];
+        }
     } else {
         cell.subtitleField.stringValue = [NSString stringWithFormat:@"%@ · %lux%lu",
                                           dateStr,
@@ -1046,8 +1078,16 @@
     [[PhotoLibraryService sharedService] requestThumbnailForItem:item
                                                       targetSize:CGSizeMake(96, 96)
                                                       completion:^(NSImage * _Nullable image) {
-        if (image && [cell.assetID isEqualToString:expectedID]) {
-            cell.thumbView.image = image;
+        if ([cell.assetID isEqualToString:expectedID]) {
+            if (image) {
+                cell.thumbView.image = image;
+            }
+            if (item.isRecordingItem && item.durationSeconds >= 0) {
+                NSInteger durSec = (NSInteger)llround(item.durationSeconds);
+                double mb = (double)item.fileSizeBytes / (1024.0 * 1024.0);
+                cell.subtitleField.stringValue = [NSString stringWithFormat:@"%@ · %02ld:%02ld · %.1f MB",
+                                                  dateStr, (long)(durSec / 60), (long)(durSec % 60), mb];
+            }
         }
     }];
 

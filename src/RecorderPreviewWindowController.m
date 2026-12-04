@@ -104,7 +104,12 @@
     [c addSubview:self.duckCheckbox];
 
     self.resolutionPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    [self.resolutionPopup addItemsWithTitles:@[@"1280x720 (720p - Gọn nhẹ)", @"1920x1080 (1080p - Nét)"]];
+    [self.resolutionPopup addItemsWithTitles:@[
+        @"Tự động theo cửa sổ (720p)",
+        @"Tự động theo cửa sổ (1080p)",
+        @"Cố định Ngang 16:9 (1280x720)",
+        @"Cố định Dọc 9:16 (720x1280)"
+    ]];
     self.resolutionPopup.target = self;
     self.resolutionPopup.action = @selector(onSettingChanged:);
     self.resolutionPopup.translatesAutoresizingMaskIntoConstraints = NO;
@@ -305,7 +310,8 @@
     SyncStore *store = [SyncStore sharedStore];
     self.micCheckbox.state = store.recEnableMic ? NSControlStateValueOn : NSControlStateValueOff;
     self.duckCheckbox.state = store.recAutoDucking ? NSControlStateValueOn : NSControlStateValueOff;
-    [self.resolutionPopup selectItemAtIndex:(store.recResolution1080p ? 1 : 0)];
+    NSInteger modeIdx = MAX(0, MIN(3, store.recFrameMode));
+    [self.resolutionPopup selectItemAtIndex:modeIdx];
 
     double sysPct = round(store.recSysVolume * 100.0);
     double micPct = round(store.recMicVolume * 100.0);
@@ -414,9 +420,23 @@
                                                       appName, title, w.frame.size.width, w.frame.size.height]];
         }
         strongSelf.recordButton.enabled = YES;
-        strongSelf.statusLabel.stringValue = @"Sẵn sàng quay";
+        [strongSelf updateReadyStatusLabel];
         [strongSelf capturePreviewSnapshot];
     }];
+}
+
+- (SyncPhotoRecorderFrameMode)selectedFrameMode {
+    NSInteger idx = self.resolutionPopup.indexOfSelectedItem;
+    if (idx < 0 || idx > 3) return SyncPhotoRecorderFrameModeAuto720p;
+    return (SyncPhotoRecorderFrameMode)idx;
+}
+
+- (void)updateReadyStatusLabel {
+    SCWindow *win = [self selectedWindow];
+    if (!win || [ScreenRecorderService sharedService].isRecording) return;
+    CGSize sz = [ScreenRecorderService outputSizeForWindow:win frameMode:[self selectedFrameMode]];
+    NSString *orient = (sz.height > sz.width) ? @"Dọc" : @"Ngang";
+    self.statusLabel.stringValue = [NSString stringWithFormat:@"Sẵn sàng quay (%.0fx%.0f · %@)", sz.width, sz.height, orient];
 }
 
 - (nullable SCWindow *)selectedWindow {
@@ -437,7 +457,7 @@
 
     __weak typeof(self) weakSelf = self;
     [[ScreenRecorderService sharedService] capturePreviewForWindow:win
-                                                              size:NSMakeSize(320, 180)
+                                                         frameMode:[self selectedFrameMode]
                                                         completion:^(NSImage * _Nullable image) {
         if (image && ![ScreenRecorderService sharedService].isRecording) {
             weakSelf.previewImageView.image = image;
@@ -454,6 +474,7 @@
 
 - (void)onSelectWindow:(id)sender {
     (void)sender;
+    [self updateReadyStatusLabel];
     [self capturePreviewSnapshot];
 }
 
@@ -469,12 +490,15 @@
     SyncStore *store = [SyncStore sharedStore];
     store.recEnableMic = (self.micCheckbox.state == NSControlStateValueOn);
     store.recAutoDucking = (self.duckCheckbox.state == NSControlStateValueOn);
-    store.recResolution1080p = (self.resolutionPopup.indexOfSelectedItem == 1);
+    store.recFrameMode = (NSInteger)[self selectedFrameMode];
+    store.recResolution1080p = (store.recFrameMode == SyncPhotoRecorderFrameModeAuto1080p);
     AVCaptureDevice *mic = [self selectedMic];
     if (mic) {
         store.recPreferredMicID = mic.uniqueID;
     }
     [store save];
+    [self updateReadyStatusLabel];
+    [self capturePreviewSnapshot];
 }
 
 - (void)onVolumeSliderChanged:(id)sender {
@@ -523,7 +547,7 @@
                     micDevice:[self selectedMic]
                     enableMic:(self.micCheckbox.state == NSControlStateValueOn)
                   autoDucking:(self.duckCheckbox.state == NSControlStateValueOn)
-              resolution1080p:(self.resolutionPopup.indexOfSelectedItem == 1)];
+                    frameMode:[self selectedFrameMode]];
 }
 
 - (void)onOpenLastVideo:(id)sender {

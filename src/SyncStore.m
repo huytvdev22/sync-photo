@@ -40,6 +40,7 @@ static NSString * const kRecordingPrefix = @"rec:";
         _recEnableMic = YES;
         _recAutoDucking = NO;
         _recResolution1080p = NO;
+        _recFrameMode = 0;
         _recSysVolume = 1.0f;
         _recMicVolume = 1.0f;
         _syncSinceDate = [NSDate date];
@@ -199,6 +200,13 @@ static NSString * const kRecordingPrefix = @"rec:";
     NSNumber *rec1080 = dict[@"recResolution1080p"];
     if ([rec1080 isKindOfClass:[NSNumber class]]) self.recResolution1080p = rec1080.boolValue;
 
+    NSNumber *recMode = dict[@"recFrameMode"];
+    if ([recMode isKindOfClass:[NSNumber class]]) {
+        self.recFrameMode = MAX(0, MIN(3, recMode.integerValue));
+    } else if (self.recResolution1080p) {
+        self.recFrameMode = 1;
+    }
+
     NSNumber *recSysVol = dict[@"recSysVolume"];
     if ([recSysVol isKindOfClass:[NSNumber class]]) self.recSysVolume = MAX(0.0f, MIN(2.0f, recSysVol.floatValue));
 
@@ -247,6 +255,7 @@ static NSString * const kRecordingPrefix = @"rec:";
         @"recEnableMic": @(self.recEnableMic),
         @"recAutoDucking": @(self.recAutoDucking),
         @"recResolution1080p": @(self.recResolution1080p),
+        @"recFrameMode": @(self.recFrameMode),
         @"recSysVolume": @(self.recSysVolume),
         @"recMicVolume": @(self.recMicVolume),
         @"recPreferredMicID": self.recPreferredMicID ?: [NSNull null],

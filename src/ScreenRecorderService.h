@@ -4,6 +4,16 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+typedef NS_ENUM(NSInteger, SyncPhotoRecorderFrameMode) {
+    SyncPhotoRecorderFrameModeAuto720p = 0,
+    SyncPhotoRecorderFrameModeAuto1080p = 1,
+    SyncPhotoRecorderFrameModeLandscape720p = 2,
+    SyncPhotoRecorderFrameModePortrait720p = 3,
+};
+
+extern NSNotificationName const SyncPhotoRecorderDidUpdateNotification;
+extern NSNotificationName const SyncPhotoRecorderDidFinishNotification;
+
 @protocol ScreenRecorderServiceDelegate <NSObject>
 @optional
 - (void)recorderDidStart;
@@ -24,6 +34,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (atomic, assign) float micGainFactor;
 
 + (instancetype)sharedService;
++ (CGSize)outputSizeForWindow:(SCWindow *)window frameMode:(SyncPhotoRecorderFrameMode)frameMode;
 
 - (void)fetchShareableWindowsWithCompletion:(void (^)(NSArray<SCWindow *> *windows,
                                                       SCDisplay * _Nullable primaryDisplay,
@@ -32,7 +43,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<AVCaptureDevice *> *)availableMicrophones;
 
 - (void)capturePreviewForWindow:(SCWindow *)window
-                           size:(CGSize)size
+                      frameMode:(SyncPhotoRecorderFrameMode)frameMode
                      completion:(void (^)(NSImage * _Nullable image))completion;
 
 - (void)startRecordingWindow:(SCWindow *)window
@@ -40,9 +51,10 @@ NS_ASSUME_NONNULL_BEGIN
                    micDevice:(nullable AVCaptureDevice *)micDevice
                    enableMic:(BOOL)enableMic
                  autoDucking:(BOOL)autoDucking
-             resolution1080p:(BOOL)resolution1080p;
+                   frameMode:(SyncPhotoRecorderFrameMode)frameMode;
 
 - (void)stopRecording;
+- (void)forceStopForTermination;
 
 @end
 

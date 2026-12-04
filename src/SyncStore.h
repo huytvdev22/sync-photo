@@ -14,6 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL recEnableMic;
 @property (nonatomic, assign) BOOL recAutoDucking;
 @property (nonatomic, assign) BOOL recResolution1080p;
+@property (nonatomic, assign) NSInteger recFrameMode;
 @property (nonatomic, assign) float recSysVolume;
 @property (nonatomic, assign) float recMicVolume;
 @property (nonatomic, copy, nullable) NSString *recPreferredMicID;
