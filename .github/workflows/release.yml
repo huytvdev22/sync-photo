@@ -25,7 +25,7 @@ jobs:
 
       - name: Xác định phiên bản phát hành
         id: meta
-        shell: zsh
+        shell: bash
         run: |
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             TAG="${{ github.ref_name }}"
@@ -35,13 +35,13 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Build Universal Binary (arm64 + x86_64) & đóng gói DMG/ZIP
-        shell: zsh
+        shell: bash
         run: |
           chmod +x build.sh scripts/package_release.sh
           ./scripts/package_release.sh "${{ steps.meta.outputs.tag }}"
 
       - name: Tạo nội dung Release Notes
-        shell: zsh
+        shell: bash
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           cat << 'EOF' > release-notes.md
@@ -70,7 +70,7 @@ jobs:
       - name: Phát hành lên GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: zsh
+        shell: bash
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           DMG="build/SyncPhoto-${TAG}-macOS.dmg"
