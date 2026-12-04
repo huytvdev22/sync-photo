@@ -49,12 +49,12 @@ jobs:
 
           Ứng dụng Menu Bar nhỏ gọn cho macOS giúp theo dõi ảnh mới trong Apple Photos (bao gồm ảnh chụp FaceTime Live Photo) và gửi nhanh qua AirDrop sang iPhone mà vẫn giữ nguyên **Live Photo** cùng metadata/EXIF cho Google Photos.
 
-          ### Có gì trong bản phát hành này
-          - Hỗ trợ cả **Apple Silicon (`arm64`)** và **Intel (`x86_64`)** (Universal Binary), macOS 14.0+.
-          - Kèm sẵn **App Icon** và đóng gói bộ cài **`.dmg`** (kéo-thả vào `Applications`) cùng file **`.zip`**.
-          - Đóng gói Live Photo thành chuẩn `.pvt` để iPhone nhận đủ cặp ảnh + video chuyển động.
-          - Xem trước danh sách ảnh, tick chọn từng ảnh, bỏ qua hoặc hiển thị & khôi phục ảnh đã bỏ qua.
-          - Banner tự xác nhận sau khi gửi qua AirDrop để không bỏ sót ảnh nếu truyền thất bại.
+          ### Có gì mới trong bản phát hành __TAG__
+          - **Quay cửa sổ FaceTime kèm ghi âm 2 chiều:** Quay riêng cửa sổ FaceTime (hoặc cửa sổ bất kỳ) hỗ trợ kéo to/nhỏ không gãy khung hình (`720p`/`1080p`), trộn 2 chiều System Audio + Microphone thành 1 track AAC chuẩn iPhone/Google Photos.
+          - **Cửa sổ Mini Preview & chỉnh âm lượng realtime:** Xem trước cửa sổ sắp quay, chọn thiết bị Mic (tránh ép AirPods sang Hands-Free), kéo thanh **Âm lượng App / Mic (`0% – 200%`)** ngay trong lúc đang quay (mặc định tắt Auto-Ducking).
+          - **Xem lại video & mở nhanh từ Menu Bar:** Nút **`Mở video vừa quay`** trên cửa sổ Quay, nút **`▶`** trên từng dòng `REC` trong danh sách, và **click chuột phải** lên icon Menu Bar để mở nhanh cửa sổ Quay hoặc dừng quay.
+          - **Hỏi trước khi xoá file tạm:** Video quay lưu trong `Recordings/` hiện ngay trên đầu danh sách; sau khi gửi AirDrop và bấm **Đã nhận**, app hỏi xác nhận xoá cho nhẹ ổ Mac hay giữ lại.
+          - **Đồng bộ ảnh & Live Photo:** Theo dõi Photos realtime, đóng gói Live Photo chuẩn `.pvt` giữ nguyên EXIF, hỗ trợ Universal Binary (**Apple Silicon `arm64`** & **Intel `x86_64`**), macOS 14.0+.
 
           ### Hướng dẫn cài đặt trên máy Mac
           1. Tải file **`SyncPhoto-__TAG__-macOS.dmg`** bên dưới, mở lên và kéo **`SyncPhoto.app`** vào thư mục **`Applications`**.
@@ -63,7 +63,7 @@ jobs:
              xattr -cr /Applications/SyncPhoto.app
              ```
              *(Hoặc vào **System Settings → Privacy & Security** và bấm **Open Anyway**).*
-          3. Mở **SyncPhoto** từ Applications và cấp quyền **Allow Full Access** cho Photos.
+          3. Mở **SyncPhoto** từ Applications, cấp quyền **Allow Full Access** cho **Photos**, và cấp quyền **Screen & System Audio Recording** + **Microphone** khi sử dụng tính năng quay.
           EOF
           sed -i '' "s/__TAG__/${TAG}/g" release-notes.md
 

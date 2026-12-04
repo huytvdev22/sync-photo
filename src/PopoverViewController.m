@@ -11,6 +11,7 @@
 @property (nonatomic, strong) NSTextField *titleField;
 @property (nonatomic, strong) NSTextField *badgeField;
 @property (nonatomic, strong) NSTextField *subtitleField;
+@property (nonatomic, strong) NSButton *previewButton;
 @property (nonatomic, copy) NSString *assetID;
 @end
 
@@ -56,6 +57,16 @@
         _subtitleField.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:_subtitleField];
 
+        NSImage *playImg = [NSImage imageWithSystemSymbolName:@"play.circle" accessibilityDescription:@"Xem lại"];
+        _previewButton = playImg
+            ? [NSButton buttonWithImage:playImg target:nil action:nil]
+            : [NSButton buttonWithTitle:@"▶" target:nil action:nil];
+        _previewButton.bordered = NO;
+        _previewButton.toolTip = @"Mở xem lại video";
+        _previewButton.hidden = YES;
+        _previewButton.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:_previewButton];
+
         [NSLayoutConstraint activateConstraints:@[
             [_checkbox.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:8],
             [_checkbox.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
@@ -74,9 +85,14 @@
             [_badgeField.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10],
             [_badgeField.widthAnchor constraintGreaterThanOrEqualToConstant:42],
 
+            [_previewButton.centerYAnchor constraintEqualToAnchor:_subtitleField.centerYAnchor],
+            [_previewButton.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10],
+            [_previewButton.widthAnchor constraintEqualToConstant:22],
+            [_previewButton.heightAnchor constraintEqualToConstant:20],
+
             [_subtitleField.topAnchor constraintEqualToAnchor:_titleField.bottomAnchor constant:3],
             [_subtitleField.leadingAnchor constraintEqualToAnchor:_titleField.leadingAnchor],
-            [_subtitleField.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10],
+            [_subtitleField.trailingAnchor constraintLessThanOrEqualToAnchor:_previewButton.leadingAnchor constant:-6],
         ]];
     }
     return self;
@@ -96,6 +112,7 @@
 
 // UI Controls
 @property (nonatomic, strong) NSTextField *headerSubtitleLabel;
+@property (nonatomic, strong) NSButton *openRecorderWindowButton;
 @property (nonatomic, strong) NSButton *recordActionButton;
 @property (nonatomic, strong) NSButton *settingsButton;
 @property (nonatomic, strong) NSButton *refreshButton;
@@ -168,6 +185,14 @@
     self.headerSubtitleLabel.textColor = [NSColor secondaryLabelColor];
     self.headerSubtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:self.headerSubtitleLabel];
+
+    self.openRecorderWindowButton = [self iconButtonWithSymbol:@"macwindow"
+                                                 fallbackTitle:@"❐"
+                                                       toolTip:@"Mở cửa sổ xem trước & chỉnh âm lượng"
+                                                        action:@selector(onOpenRecorderWindowOnly:)];
+    self.openRecorderWindowButton.controlSize = NSControlSizeSmall;
+    self.openRecorderWindowButton.hidden = YES;
+    [root addSubview:self.openRecorderWindowButton];
 
     self.recordActionButton = [NSButton buttonWithTitle:@"● Quay" target:self action:@selector(onToggleOrOpenRecorder:)];
     self.recordActionButton.bezelStyle = NSBezelStyleRounded;
@@ -329,7 +354,7 @@
 
         [self.headerSubtitleLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:2],
         [self.headerSubtitleLabel.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [self.headerSubtitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.recordActionButton.leadingAnchor constant:-8],
+        [self.headerSubtitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.openRecorderWindowButton.leadingAnchor constant:-6],
 
         [self.settingsButton.centerYAnchor constraintEqualToAnchor:titleLabel.bottomAnchor],
         [self.settingsButton.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-14],
@@ -343,6 +368,11 @@
 
         [self.recordActionButton.centerYAnchor constraintEqualToAnchor:self.settingsButton.centerYAnchor],
         [self.recordActionButton.trailingAnchor constraintEqualToAnchor:self.refreshButton.leadingAnchor constant:-6],
+
+        [self.openRecorderWindowButton.centerYAnchor constraintEqualToAnchor:self.settingsButton.centerYAnchor],
+        [self.openRecorderWindowButton.trailingAnchor constraintEqualToAnchor:self.recordActionButton.leadingAnchor constant:-4],
+        [self.openRecorderWindowButton.widthAnchor constraintEqualToConstant:28],
+        [self.openRecorderWindowButton.heightAnchor constraintEqualToConstant:22],
 
         [self.confirmBannerView.topAnchor constraintEqualToAnchor:self.headerSubtitleLabel.bottomAnchor constant:10],
         [self.confirmBannerView.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:14],
@@ -395,9 +425,11 @@
         NSInteger sec = (NSInteger)elapsed;
         self.recordActionButton.title = [NSString stringWithFormat:@"■ Dừng %02ld:%02ld", (long)(sec / 60), (long)(sec % 60)];
         self.recordActionButton.contentTintColor = [NSColor systemRedColor];
+        self.openRecorderWindowButton.hidden = NO;
     } else {
         self.recordActionButton.title = @"● Quay";
         self.recordActionButton.contentTintColor = nil;
+        self.openRecorderWindowButton.hidden = YES;
     }
     [self.delegate popoverDidUpdateRecordingState:isRecording elapsed:elapsed];
 }
@@ -487,7 +519,7 @@
                                                 (unsigned long)skippedVisibleCount,
                                                 sinceText];
     } else {
-        self.headerSubtitleLabel.stringValue = [NSString stringWithFormat:@"%lu ảnh chờ · Mốc từ %@",
+        self.headerSubtitleLabel.stringValue = [NSString stringWithFormat:@"%lu mục chờ · Mốc từ %@",
                                                 (unsigned long)activeCount, sinceText];
     }
 
@@ -530,8 +562,8 @@
 
         self.sendButton.enabled = canAct;
         self.sendButton.title = selectedCount > 0
-            ? [NSString stringWithFormat:@"Gửi %lu ảnh qua AirDrop", (unsigned long)selectedCount]
-            : @"Chọn ảnh để gửi";
+            ? [NSString stringWithFormat:@"Gửi %lu mục qua AirDrop", (unsigned long)selectedCount]
+            : @"Chọn mục để gửi";
 
         if (!self.airDropCoordinator.isBusy) {
             self.footerStatusLabel.stringValue = [NSString stringWithFormat:@"Đã chọn %lu/%lu mục",
@@ -544,6 +576,11 @@
 }
 
 #pragma mark - Actions
+
+- (void)onOpenRecorderWindowOnly:(id)sender {
+    (void)sender;
+    [self.delegate popoverDidRequestOpenRecorderWindow];
+}
 
 - (void)onToggleOrOpenRecorder:(id)sender {
     (void)sender;
@@ -762,6 +799,14 @@
     (void)sender;
     SyncStore *store = [SyncStore sharedStore];
     NSMenu *menu = [[NSMenu alloc] init];
+
+    NSMenuItem *openRecorderItem = [[NSMenuItem alloc] initWithTitle:@"Mở cửa sổ Quay (FaceTime)"
+                                                               action:@selector(onOpenRecorderWindowOnly:)
+                                                        keyEquivalent:@""];
+    openRecorderItem.target = self;
+    [menu addItem:openRecorderItem];
+
+    [menu addItem:[NSMenuItem separatorItem]];
 
     NSMenuItem *shotItem = [[NSMenuItem alloc] initWithTitle:@"Bỏ qua ảnh chụp màn hình (Screenshot)"
                                                       action:@selector(onToggleExcludeScreenshots:)
@@ -991,6 +1036,11 @@
                                           (unsigned long)item.asset.pixelHeight];
     }
 
+    cell.previewButton.hidden = !item.isRecordingItem;
+    cell.previewButton.tag = row;
+    cell.previewButton.target = self;
+    cell.previewButton.action = @selector(onPreviewRecordingRow:);
+
     cell.thumbView.image = nil;
     NSString *expectedID = item.localIdentifier;
     [[PhotoLibraryService sharedService] requestThumbnailForItem:item
@@ -1002,6 +1052,15 @@
     }];
 
     return cell;
+}
+
+- (void)onPreviewRecordingRow:(NSButton *)sender {
+    NSInteger row = sender.tag;
+    if (row < 0 || (NSUInteger)row >= self.items.count) return;
+    PendingMediaItem *item = self.items[(NSUInteger)row];
+    if (item.isRecordingItem && item.recordingFileURL) {
+        [[NSWorkspace sharedWorkspace] openURL:item.recordingFileURL];
+    }
 }
 
 #pragma mark - AirDropCoordinatorDelegate

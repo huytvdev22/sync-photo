@@ -22,6 +22,8 @@
 
 @property (nonatomic, strong) NSButton *recordButton;
 @property (nonatomic, strong) NSTextField *timerLabel;
+@property (nonatomic, strong) NSButton *openVideoButton;
+@property (nonatomic, strong) NSButton *openFolderButton;
 @property (nonatomic, strong) NSTextField *statusLabel;
 @property (nonatomic, strong) NSButton *openPrivacyButton;
 
@@ -29,13 +31,14 @@
 @property (nonatomic, strong, nullable) SCDisplay *primaryDisplay;
 @property (nonatomic, strong) NSArray<AVCaptureDevice *> *availableMics;
 @property (nonatomic, strong, nullable) NSTimer *previewTimer;
+@property (nonatomic, strong, nullable) NSURL *lastRecordedURL;
 
 @end
 
 @implementation RecorderPreviewWindowController
 
 - (instancetype)init {
-    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 610, 392)
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 610, 424)
                                                 styleMask:(NSWindowStyleMaskTitled |
                                                            NSWindowStyleMaskClosable |
                                                            NSWindowStyleMaskMiniaturizable)
@@ -179,6 +182,17 @@
     self.timerLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [c addSubview:self.timerLabel];
 
+    self.openVideoButton = [NSButton buttonWithTitle:@"Mở video vừa quay" target:self action:@selector(onOpenLastVideo:)];
+    self.openVideoButton.bezelStyle = NSBezelStyleRounded;
+    self.openVideoButton.enabled = NO;
+    self.openVideoButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [c addSubview:self.openVideoButton];
+
+    self.openFolderButton = [NSButton buttonWithTitle:@"Thư mục lưu" target:self action:@selector(onOpenRecordingsFolder:)];
+    self.openFolderButton.bezelStyle = NSBezelStyleRounded;
+    self.openFolderButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [c addSubview:self.openFolderButton];
+
     self.openPrivacyButton = [NSButton buttonWithTitle:@"Mở Quyền Quay Màn Hình" target:self action:@selector(onOpenScreenPrivacy:)];
     self.openPrivacyButton.bezelStyle = NSBezelStyleRounded;
     self.openPrivacyButton.hidden = YES;
@@ -266,18 +280,24 @@
         [self.micVolumeLabel.trailingAnchor constraintEqualToAnchor:self.previewImageView.trailingAnchor],
         [self.micVolumeLabel.widthAnchor constraintEqualToConstant:40],
 
+        [self.recordButton.topAnchor constraintEqualToAnchor:micVolTitle.bottomAnchor constant:16],
         [self.recordButton.leadingAnchor constraintEqualToAnchor:c.leadingAnchor constant:16],
-        [self.recordButton.bottomAnchor constraintEqualToAnchor:c.bottomAnchor constant:-14],
 
         [self.timerLabel.centerYAnchor constraintEqualToAnchor:self.recordButton.centerYAnchor],
         [self.timerLabel.leadingAnchor constraintEqualToAnchor:self.recordButton.trailingAnchor constant:10],
 
-        [self.openPrivacyButton.centerYAnchor constraintEqualToAnchor:self.recordButton.centerYAnchor],
+        [self.openVideoButton.centerYAnchor constraintEqualToAnchor:self.recordButton.centerYAnchor],
+        [self.openVideoButton.leadingAnchor constraintEqualToAnchor:self.timerLabel.trailingAnchor constant:14],
+
+        [self.openFolderButton.centerYAnchor constraintEqualToAnchor:self.recordButton.centerYAnchor],
+        [self.openFolderButton.leadingAnchor constraintEqualToAnchor:self.openVideoButton.trailingAnchor constant:8],
+
+        [self.openPrivacyButton.centerYAnchor constraintEqualToAnchor:self.statusLabel.centerYAnchor],
         [self.openPrivacyButton.trailingAnchor constraintEqualToAnchor:c.trailingAnchor constant:-16],
 
-        [self.statusLabel.centerYAnchor constraintEqualToAnchor:self.recordButton.centerYAnchor],
-        [self.statusLabel.leadingAnchor constraintEqualToAnchor:self.timerLabel.trailingAnchor constant:14],
+        [self.statusLabel.leadingAnchor constraintEqualToAnchor:c.leadingAnchor constant:16],
         [self.statusLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.openPrivacyButton.leadingAnchor constant:-8],
+        [self.statusLabel.bottomAnchor constraintEqualToAnchor:c.bottomAnchor constant:-12],
     ]];
 }
 
@@ -301,6 +321,12 @@
 - (void)showAndRefresh {
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+
+    if (self.lastRecordedURL) {
+        BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:self.lastRecordedURL.path];
+        self.openVideoButton.enabled = exists;
+        if (!exists) self.lastRecordedURL = nil;
+    }
 
     if (![ScreenRecorderService sharedService].isRecording) {
         [self refreshSources];
@@ -500,6 +526,21 @@
               resolution1080p:(self.resolutionPopup.indexOfSelectedItem == 1)];
 }
 
+- (void)onOpenLastVideo:(id)sender {
+    (void)sender;
+    if (self.lastRecordedURL && [[NSFileManager defaultManager] fileExistsAtPath:self.lastRecordedURL.path]) {
+        [[NSWorkspace sharedWorkspace] openURL:self.lastRecordedURL];
+    } else {
+        self.openVideoButton.enabled = NO;
+        self.statusLabel.stringValue = @"File video này đã được xoá.";
+    }
+}
+
+- (void)onOpenRecordingsFolder:(id)sender {
+    (void)sender;
+    [[NSWorkspace sharedWorkspace] openURL:[[SyncStore sharedStore] recordingsDirectoryURL]];
+}
+
 - (void)onOpenScreenPrivacy:(id)sender {
     (void)sender;
     NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
@@ -519,6 +560,7 @@
     self.micDevicePopup.enabled = NO;
     self.duckCheckbox.enabled = NO;
     self.resolutionPopup.enabled = NO;
+    self.openVideoButton.enabled = NO;
     self.timerLabel.stringValue = @"00:00";
     self.statusLabel.stringValue = @"Đang quay (kéo slider để chỉnh âm lượng)...";
     [self.delegate recorderWindowDidStartRecording];
@@ -549,12 +591,16 @@
     self.micMeter.doubleValue = 0.0;
 
     if (fileURL) {
+        self.lastRecordedURL = fileURL;
+        self.openVideoButton.enabled = YES;
         NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:fileURL.path error:nil];
         double mb = [attrs[NSFileSize] doubleValue] / (1024.0 * 1024.0);
         self.statusLabel.stringValue = [NSString stringWithFormat:@"Đã lưu %@ (%.1f MB)", fileURL.lastPathComponent, mb];
     } else if (error) {
+        self.openVideoButton.enabled = (self.lastRecordedURL != nil);
         self.statusLabel.stringValue = [NSString stringWithFormat:@"Lỗi: %@", error.localizedDescription];
     } else {
+        self.openVideoButton.enabled = (self.lastRecordedURL != nil);
         self.statusLabel.stringValue = @"Sẵn sàng quay";
     }
 

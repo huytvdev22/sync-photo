@@ -1,6 +1,8 @@
 #import "AppDelegate.h"
 #import "PopoverViewController.h"
 #import "RecorderPreviewWindowController.h"
+#import "ScreenRecorderService.h"
+#import "SyncStore.h"
 
 @interface AppDelegate () <PopoverViewControllerDelegate, RecorderPreviewWindowDelegate>
 @property (nonatomic, strong) NSStatusItem *statusItem;
@@ -34,7 +36,8 @@
             btn.title = @"SyncPhoto";
         }
         btn.target = self;
-        btn.action = @selector(togglePopover:);
+        btn.action = @selector(onStatusBarClicked:);
+        [btn sendActionOn:(NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp)];
     }
 
     self.popoverVC = [[PopoverViewController alloc] init];
@@ -53,6 +56,78 @@
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
     [self stopGlobalClickMonitor];
+}
+
+- (void)onStatusBarClicked:(id)sender {
+    (void)sender;
+    NSEvent *event = [NSApp currentEvent];
+    BOOL isRightClick = (event.type == NSEventTypeRightMouseUp) ||
+                        ((event.modifierFlags & NSEventModifierFlagControl) != 0);
+    if (isRightClick) {
+        [self showStatusBarContextMenu];
+        return;
+    }
+    [self togglePopover:sender];
+}
+
+- (void)showStatusBarContextMenu {
+    if (self.popover.isShown) {
+        [self closePopover];
+    }
+
+    NSMenu *menu = [[NSMenu alloc] init];
+
+    NSMenuItem *openListItem = [[NSMenuItem alloc] initWithTitle:@"Mở danh sách đồng bộ"
+                                                          action:@selector(showPopover)
+                                                   keyEquivalent:@""];
+    openListItem.target = self;
+    [menu addItem:openListItem];
+
+    NSMenuItem *openRecItem = [[NSMenuItem alloc] initWithTitle:@"Mở cửa sổ Quay (FaceTime)"
+                                                         action:@selector(popoverDidRequestOpenRecorderWindow)
+                                                  keyEquivalent:@""];
+    openRecItem.target = self;
+    [menu addItem:openRecItem];
+
+    if (self.isRecordingActive) {
+        NSInteger sec = (NSInteger)self.recordingElapsed;
+        NSString *stopTitle = [NSString stringWithFormat:@"■ Dừng quay (%02ld:%02ld)",
+                               (long)(sec / 60), (long)(sec % 60)];
+        NSMenuItem *stopItem = [[NSMenuItem alloc] initWithTitle:stopTitle
+                                                          action:@selector(onStopRecordingFromMenu)
+                                                   keyEquivalent:@""];
+        stopItem.target = self;
+        [menu addItem:stopItem];
+    }
+
+    [menu addItem:[NSMenuItem separatorItem]];
+
+    NSMenuItem *openDirItem = [[NSMenuItem alloc] initWithTitle:@"Mở thư mục Recordings"
+                                                         action:@selector(onOpenRecordingsDirFromMenu)
+                                                  keyEquivalent:@""];
+    openDirItem.target = self;
+    [menu addItem:openDirItem];
+
+    [menu addItem:[NSMenuItem separatorItem]];
+
+    NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Thoát SyncPhoto"
+                                                      action:@selector(terminate:)
+                                               keyEquivalent:@"q"];
+    quitItem.target = NSApp;
+    [menu addItem:quitItem];
+
+    NSStatusBarButton *btn = self.statusItem.button;
+    if (btn) {
+        [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, btn.bounds.size.height + 4) inView:btn];
+    }
+}
+
+- (void)onStopRecordingFromMenu {
+    [[ScreenRecorderService sharedService] stopRecording];
+}
+
+- (void)onOpenRecordingsDirFromMenu {
+    [[NSWorkspace sharedWorkspace] openURL:[[SyncStore sharedStore] recordingsDirectoryURL]];
 }
 
 - (void)togglePopover:(id)sender {
@@ -142,7 +217,9 @@
 }
 
 - (void)popoverDidRequestOpenRecorderWindow {
-    [self closePopover];
+    if (self.popover.isShown) {
+        [self closePopover];
+    }
     if (!self.recorderWindowVC) {
         self.recorderWindowVC = [[RecorderPreviewWindowController alloc] init];
         self.recorderWindowVC.delegate = self;
