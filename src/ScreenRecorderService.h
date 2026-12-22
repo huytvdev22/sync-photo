@@ -11,7 +11,9 @@ typedef NS_ENUM(NSInteger, SyncPhotoRecorderFrameMode) {
     SyncPhotoRecorderFrameModePortrait720p = 3,
 };
 
+extern NSNotificationName const SyncPhotoRecorderDidStartNotification;
 extern NSNotificationName const SyncPhotoRecorderDidUpdateNotification;
+extern NSNotificationName const SyncPhotoRecorderDidUpdatePreviewNotification;
 extern NSNotificationName const SyncPhotoRecorderDidFinishNotification;
 
 @protocol ScreenRecorderServiceDelegate <NSObject>
@@ -28,6 +30,9 @@ extern NSNotificationName const SyncPhotoRecorderDidFinishNotification;
 @property (nonatomic, assign, readonly) BOOL isRecording;
 @property (nonatomic, assign, readonly) BOOL isStopping;
 @property (nonatomic, assign, readonly) NSTimeInterval elapsedSeconds;
+@property (nonatomic, assign, readonly) double currentSysLevel;
+@property (nonatomic, assign, readonly) double currentMicLevel;
+@property (nonatomic, strong, nullable, readonly) NSURL *lastRecordedFileURL;
 
 // Điều chỉnh realtime (0.0 -> 2.0)
 @property (atomic, assign) float sysGainFactor;

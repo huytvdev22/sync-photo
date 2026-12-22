@@ -2,6 +2,8 @@
 #import "SyncStore.h"
 #import <AVFoundation/AVFoundation.h>
 
+NSNotificationName const PhotoLibraryDidChangeNotification = @"PhotoLibraryDidChangeNotification";
+
 @implementation PendingMediaItem
 @end
 
@@ -70,6 +72,7 @@
             if (weakSelf.onLibraryChanged) {
                 weakSelf.onLibraryChanged();
             }
+            [[NSNotificationCenter defaultCenter] postNotificationName:PhotoLibraryDidChangeNotification object:weakSelf];
         });
         self.pendingReloadBlock = block;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
@@ -115,6 +118,7 @@
         item.isRecordingItem = YES;
         item.isVideo = YES;
         item.isSkipped = isSkipped;
+        item.isSynced = [store isAssetSynced:itemID];
         item.fileSizeBytes = fileSize ? fileSize.unsignedLongLongValue : 0;
         item.durationSeconds = dur;
         [recItems addObject:item];
@@ -124,6 +128,122 @@
         return [b.creationDate compare:a.creationDate];
     }];
     return recItems;
+}
+
+- (NSArray<PendingMediaItem *> *)fetchAllRecordingItems {
+    SyncStore *store = [SyncStore sharedStore];
+    NSURL *recDir = [store recordingsDirectoryURL];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSURL *> *files = [fm contentsOfDirectoryAtURL:recDir
+                               includingPropertiesForKeys:@[NSURLCreationDateKey, NSURLFileSizeKey]
+                                                  options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                    error:nil];
+    if (files.count == 0) return @[];
+
+    NSMutableArray<PendingMediaItem *> *recItems = [NSMutableArray array];
+    for (NSURL *url in files) {
+        if (![url.pathExtension.lowercaseString isEqualToString:@"mp4"]) continue;
+
+        NSString *itemID = [SyncStore recordingItemIDForFilename:url.lastPathComponent];
+        NSDate *created = nil;
+        NSNumber *fileSize = nil;
+        [url getResourceValue:&created forKey:NSURLCreationDateKey error:nil];
+        [url getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
+
+        NSNumber *cachedDur = [self.durationCache objectForKey:itemID];
+        NSTimeInterval dur = cachedDur ? cachedDur.doubleValue : -1.0;
+
+        PendingMediaItem *item = [[PendingMediaItem alloc] init];
+        item.recordingFileURL = url;
+        item.localIdentifier = itemID;
+        item.displayName = url.lastPathComponent;
+        item.kindLabel = @"REC";
+        item.creationDate = created ?: [NSDate date];
+        item.isRecordingItem = YES;
+        item.isVideo = YES;
+        item.isSkipped = [store isAssetSkipped:itemID];
+        item.isSynced = [store isAssetSynced:itemID];
+        item.fileSizeBytes = fileSize ? fileSize.unsignedLongLongValue : 0;
+        item.durationSeconds = dur;
+        [recItems addObject:item];
+    }
+
+    [recItems sortUsingComparator:^NSComparisonResult(PendingMediaItem *a, PendingMediaItem *b) {
+        return [b.creationDate compare:a.creationDate];
+    }];
+    return recItems;
+}
+
+- (NSArray<PendingMediaItem *> *)fetchSkippedItems {
+    SyncStore *store = [SyncStore sharedStore];
+    NSSet<NSString *> *skippedSet = store.skippedAssetIDs;
+    if (skippedSet.count == 0) return @[];
+
+    NSMutableArray<PendingMediaItem *> *items = [NSMutableArray array];
+    NSMutableArray<NSString *> *photoIDs = [NSMutableArray array];
+
+    for (NSString *itemID in skippedSet) {
+        if ([SyncStore isRecordingItemID:itemID]) {
+            NSURL *url = [store recordingFileURLForItemID:itemID];
+            if (url && [[NSFileManager defaultManager] fileExistsAtPath:url.path]) {
+                NSDate *created = nil;
+                NSNumber *fileSize = nil;
+                [url getResourceValue:&created forKey:NSURLCreationDateKey error:nil];
+                [url getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
+                NSNumber *cachedDur = [self.durationCache objectForKey:itemID];
+
+                PendingMediaItem *item = [[PendingMediaItem alloc] init];
+                item.recordingFileURL = url;
+                item.localIdentifier = itemID;
+                item.displayName = url.lastPathComponent;
+                item.kindLabel = @"REC";
+                item.creationDate = created ?: [NSDate date];
+                item.isRecordingItem = YES;
+                item.isVideo = YES;
+                item.isSkipped = YES;
+                item.fileSizeBytes = fileSize ? fileSize.unsignedLongLongValue : 0;
+                item.durationSeconds = cachedDur ? cachedDur.doubleValue : -1.0;
+                [items addObject:item];
+            }
+        } else {
+            [photoIDs addObject:itemID];
+        }
+    }
+
+    PHAuthorizationStatus status = [self currentAuthorizationStatus];
+    if (photoIDs.count > 0 && (status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited)) {
+        PHFetchResult<PHAsset *> *result = [PHAsset fetchAssetsWithLocalIdentifiers:photoIDs options:nil];
+        [result enumerateObjectsUsingBlock:^(PHAsset * _Nonnull asset, NSUInteger idx, BOOL * _Nonnull stop) {
+            (void)idx; (void)stop;
+            PendingMediaItem *item = [[PendingMediaItem alloc] init];
+            item.asset = asset;
+            item.localIdentifier = asset.localIdentifier;
+            item.creationDate = asset.creationDate;
+            item.isLivePhoto = (asset.mediaType == PHAssetMediaTypeImage) &&
+                               ((asset.mediaSubtypes & PHAssetMediaSubtypePhotoLive) != 0);
+            item.isVideo = (asset.mediaType == PHAssetMediaTypeVideo);
+            item.isSkipped = YES;
+            item.kindLabel = item.isLivePhoto ? @"LIVE" : (item.isVideo ? @"VIDEO" : @"ẢNH");
+
+            NSArray<PHAssetResource *> *resources = [PHAssetResource assetResourcesForAsset:asset];
+            NSString *name = nil;
+            for (PHAssetResource *r in resources) {
+                if (r.type == PHAssetResourceTypePhoto || r.type == PHAssetResourceTypeVideo) {
+                    name = r.originalFilename;
+                    break;
+                }
+            }
+            item.displayName = name.length > 0 ? name : (resources.firstObject.originalFilename ?: @"Untitled");
+            [items addObject:item];
+        }];
+    }
+
+    [items sortUsingComparator:^NSComparisonResult(PendingMediaItem *a, PendingMediaItem *b) {
+        NSDate *da = a.creationDate ?: [NSDate distantPast];
+        NSDate *db = b.creationDate ?: [NSDate distantPast];
+        return [db compare:da];
+    }];
+    return items;
 }
 
 - (NSArray<PendingMediaItem *> *)fetchPendingItems {
@@ -206,7 +326,9 @@
                      targetSize:(CGSize)targetSize
                      completion:(void (^)(NSImage * _Nullable image))completion {
     if (!item || !completion) return;
-    NSImage *cached = [self.thumbnailCache objectForKey:item.localIdentifier];
+    NSString *bucket = (targetSize.width > 120.0 || targetSize.height > 120.0) ? @"L" : @"S";
+    NSString *cacheKey = [NSString stringWithFormat:@"%@::%@", bucket, item.localIdentifier];
+    NSImage *cached = [self.thumbnailCache objectForKey:cacheKey];
     if (cached) {
         completion(cached);
         return;
@@ -214,13 +336,13 @@
 
     if (item.isRecordingItem && item.recordingFileURL) {
         NSURL *url = item.recordingFileURL;
-        NSString *cacheKey = item.localIdentifier;
+        NSString *durKey = item.localIdentifier;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:url options:nil];
             CMTime durTime = [avAsset duration];
             double dur = CMTimeGetSeconds(durTime);
             if (!isnan(dur) && dur >= 0) {
-                [self.durationCache setObject:@(dur) forKey:cacheKey];
+                [self.durationCache setObject:@(dur) forKey:durKey];
                 item.durationSeconds = dur;
             }
             AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:avAsset];
@@ -232,7 +354,7 @@
             #pragma clang diagnostic ignored "-Wdeprecated-declarations"
             CGImageRef cgImg = [gen copyCGImageAtTime:reqTime actualTime:NULL error:&err];
             #pragma clang diagnostic pop
-            NSImage *img = cgImg ? [[NSImage alloc] initWithCGImage:cgImg size:NSMakeSize(44, 44)] : nil;
+            NSImage *img = cgImg ? [[NSImage alloc] initWithCGImage:cgImg size:NSMakeSize(CGImageGetWidth(cgImg), CGImageGetHeight(cgImg))] : nil;
             if (cgImg) CGImageRelease(cgImg);
             if (img) {
                 [self.thumbnailCache setObject:img forKey:cacheKey];
@@ -261,7 +383,7 @@
                               resultHandler:^(NSImage * _Nullable result, NSDictionary * _Nullable info) {
         (void)info;
         if (result) {
-            [self.thumbnailCache setObject:result forKey:item.localIdentifier];
+            [self.thumbnailCache setObject:result forKey:cacheKey];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             completion(result);

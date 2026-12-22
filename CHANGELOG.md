@@ -1,5 +1,20 @@
 # Lịch sử phát hành SyncPhoto
 
+## v1.2.0 (2026-12-22)
+
+### Tính năng mới
+* **Cửa sổ chính 2 cột tối giản (phong cách Cloudflare WARP):**
+  * Chạy song song cùng **Menu Bar Popover** hiện tại: Popover dành cho thao tác đồng bộ siêu nhanh, còn Cửa sổ chính dùng để duyệt ảnh lớn, quay FaceTime, quản lý tệp và cài đặt. Bấm nút mở rộng (`⤢`) trên Popover, chuột phải icon Menu Bar → *Mở cửa sổ chính SyncPhoto*, hoặc nhấn **`Cmd + 1`** / **`Cmd + ,`**.
+  * Thiết kế nền tối sâu (`#111111`), titlebar trong suốt, Sidebar trái thu gọn mượt mà (`208pt` ↔ `68pt`), điểm nhấn màu cam ấm (`#F6821F`) và tùy chọn chuyển đổi sang giao diện theo hệ thống macOS.
+  * Tự hiện icon trên Dock khi cửa sổ chính đang mở để tiện `Cmd + Tab`, và tự thu về Menu Bar khi đóng cửa sổ.
+* **6 tab mạch lạc trong Sidebar:**
+  * **Đồng bộ:** Tự động chuyển giữa giao diện Hero tối giản (khi hết ảnh hoặc thiếu quyền Photos) kèm dropdown phạm vi quét và **lưới thumbnail lớn (`NSCollectionView`)** có badge `LIVE`/`REC`/`VIDEO`/`ẢNH` khi có mục chờ gửi.
+  * **Quay FaceTime:** Nhúng trình chọn cửa sổ, preview thời gian thực, thanh trượt âm lượng App/Mic & meter ngay trong cửa sổ chính, kèm nút **`Tách cửa sổ mini`** nổi gọn (`NSFloatingWindowLevel`) khi đang gọi.
+  * **Thư viện & Tệp:** Xem/khôi phục/gửi lại ảnh đã bỏ qua và quản lý toàn bộ video trong `Recordings/` (hiển thị dung lượng, phát nhanh, xoá từng file hoặc dọn hàng loạt video đã sync).
+  * **Chẩn đoán:** Kiểm tra trực quan trạng thái 3 quyền macOS (*Photos*, *Screen Recording*, *Microphone*), thống kê dữ liệu lưu trữ `state.json` và xem/sao chép nhật ký sự kiện gần đây (`SyncLogStore`).
+  * **Cài đặt:** Tách riêng toàn bộ bộ lọc ảnh, mốc quét, mặc định quay màn hình, khởi động cùng macOS và chế độ giao diện bằng các công tắc trực quan.
+  * **Thông tin:** Hiển thị phiên bản, tóm tắt điểm mới và lối tắt mở thư mục dữ liệu/Recordings.
+
 ## v1.1.1 (2026-12-04)
 
 ### Tính năng & Sửa lỗi

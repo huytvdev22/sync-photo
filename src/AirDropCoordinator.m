@@ -1,6 +1,7 @@
 #import "AirDropCoordinator.h"
 #import "PhotoLibraryService.h"
 #import "SyncStore.h"
+#import "SyncLogStore.h"
 
 @interface AirDropCoordinator () <NSSharingServiceDelegate>
 @property (nonatomic, assign, readwrite) BOOL isBusy;
@@ -24,6 +25,7 @@
     if (self.isBusy || items.count == 0) return;
 
     self.isBusy = YES;
+    [[SyncLogStore sharedStore] logCategory:@"AIRDROP" message:[NSString stringWithFormat:@"Bắt đầu đóng gói %lu mục gửi AirDrop.", (unsigned long)items.count]];
     [self.delegate airDropDidStartExportingCount:items.count];
 
     __weak typeof(self) weakSelf = self;
@@ -115,6 +117,7 @@
     [store save];
 
     [self scheduleDelayedCleanupForDir:dirToClean];
+    [[SyncLogStore sharedStore] logCategory:@"AIRDROP" message:[NSString stringWithFormat:@"Đã chuyển %lu mục sang AirDrop, chờ xác nhận.", (unsigned long)sentIDs.count]];
     [self.delegate airDropDidFinishHandoffWithAssetIDs:sentIDs];
 }
 
@@ -131,6 +134,7 @@
         [self.exportDirsToCleanup removeObject:dirToClean];
     }
 
+    [[SyncLogStore sharedStore] logCategory:@"AIRDROP" message:(error ? [NSString stringWithFormat:@"Lỗi/huỷ AirDrop: %@", error.localizedDescription] : @"Đã huỷ gửi AirDrop.")];
     [self.delegate airDropDidCancelOrFailWithError:error];
 }
 

@@ -45,6 +45,7 @@
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
     win.title = @"Quay cửa sổ FaceTime (Ghi âm 2 chiều)";
+    win.level = NSFloatingWindowLevel;
     win.releasedWhenClosed = NO;
     [win center];
 
@@ -53,11 +54,21 @@
         _availableWindows = @[];
         _availableMics = @[];
         win.delegate = self;
-        [ScreenRecorderService sharedService].delegate = self;
         [self buildUI];
         [self loadSavedSettings];
+
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self selector:@selector(onRecorderDidStartNote:) name:SyncPhotoRecorderDidStartNotification object:nil];
+        [nc addObserver:self selector:@selector(onRecorderDidUpdateNote:) name:SyncPhotoRecorderDidUpdateNotification object:nil];
+        [nc addObserver:self selector:@selector(onRecorderPreviewNote:) name:SyncPhotoRecorderDidUpdatePreviewNotification object:nil];
+        [nc addObserver:self selector:@selector(onRecorderDidFinishNote:) name:SyncPhotoRecorderDidFinishNotification object:nil];
+        [nc addObserver:self selector:@selector(onStoreDidChangeNote:) name:SyncStoreDidChangeNotification object:nil];
     }
     return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (void)buildUI {
@@ -334,10 +345,63 @@
         if (!exists) self.lastRecordedURL = nil;
     }
 
-    if (![ScreenRecorderService sharedService].isRecording) {
+    if ([ScreenRecorderService sharedService].isRecording) {
+        [self syncStateFromRecorderService];
+    } else {
         [self refreshSources];
         [self startPreviewTimer];
     }
+}
+
+- (void)syncStateFromRecorderService {
+    ScreenRecorderService *rec = [ScreenRecorderService sharedService];
+    if (rec.isRecording) {
+        self.recordButton.enabled = !rec.isStopping;
+        self.recordButton.title = rec.isStopping ? @"Đang lưu..." : @"■ Dừng quay";
+        self.windowPopup.enabled = NO;
+        self.reloadButton.enabled = NO;
+        self.micCheckbox.enabled = NO;
+        self.micDevicePopup.enabled = NO;
+        self.duckCheckbox.enabled = NO;
+        self.resolutionPopup.enabled = NO;
+        self.openVideoButton.enabled = NO;
+        NSInteger sec = (NSInteger)rec.elapsedSeconds;
+        self.timerLabel.stringValue = [NSString stringWithFormat:@"%02ld:%02ld", (long)(sec / 60), (long)(sec % 60)];
+        self.sysMeter.doubleValue = rec.currentSysLevel;
+        self.micMeter.doubleValue = rec.currentMicLevel;
+        self.statusLabel.stringValue = rec.isStopping ? @"Đang lưu video MP4..." : @"Đang quay (kéo slider để chỉnh âm lượng)...";
+    }
+}
+
+- (void)onStoreDidChangeNote:(NSNotification *)note {
+    (void)note;
+    [self loadSavedSettings];
+}
+
+- (void)onRecorderDidStartNote:(NSNotification *)note {
+    (void)note;
+    [self recorderDidStart];
+}
+
+- (void)onRecorderDidUpdateNote:(NSNotification *)note {
+    (void)note;
+    ScreenRecorderService *rec = [ScreenRecorderService sharedService];
+    if (rec.isRecording) {
+        [self recorderDidUpdateElapsed:rec.elapsedSeconds sysLevel:rec.currentSysLevel micLevel:rec.currentMicLevel];
+    }
+}
+
+- (void)onRecorderPreviewNote:(NSNotification *)note {
+    NSImage *img = note.userInfo[@"image"];
+    if (img) {
+        [self recorderDidUpdatePreviewImage:img];
+    }
+}
+
+- (void)onRecorderDidFinishNote:(NSNotification *)note {
+    NSURL *fileURL = note.userInfo[@"fileURL"];
+    NSError *err = note.userInfo[@"error"];
+    [self recorderDidFinishWithFileURL:fileURL error:err];
 }
 
 - (void)windowWillClose:(NSNotification *)notification {

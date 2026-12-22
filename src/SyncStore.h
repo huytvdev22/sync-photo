@@ -2,6 +2,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+extern NSNotificationName const SyncStoreDidChangeNotification;
+
 /// Lưu trữ bền vững trạng thái đồng bộ và cấu hình quay màn hình của SyncPhoto.
 @interface SyncStore : NSObject
 
@@ -9,6 +11,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL excludeScreenshots;
 @property (nonatomic, assign) BOOL includeVideos;
 @property (nonatomic, assign) BOOL showSkippedAssets;
+/// 0 = Tối chuẩn WARP (mặc định), 1 = Theo giao diện hệ thống macOS
+@property (nonatomic, assign) NSInteger appThemeMode;
 
 // Cấu hình quay cửa sổ & ghi âm 2 chiều
 @property (nonatomic, assign) BOOL recEnableMic;
@@ -27,6 +31,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)isRecordingItemID:(NSString *)itemID;
 + (NSString *)recordingItemIDForFilename:(NSString *)filename;
 
+- (NSURL *)appSupportDirectoryURL;
+- (NSURL *)stateFileURL;
 - (NSURL *)recordingsDirectoryURL;
 - (nullable NSURL *)recordingFileURLForItemID:(NSString *)itemID;
 - (void)deleteRecordingFilesForItemIDs:(NSArray<NSString *> *)itemIDs;

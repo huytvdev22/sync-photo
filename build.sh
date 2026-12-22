@@ -35,12 +35,21 @@ clang -arch arm64 -arch x86_64 \
   -framework CoreImage \
   "$ROOT_DIR/src/main.m" \
   "$ROOT_DIR/src/AppDelegate.m" \
+  "$ROOT_DIR/src/SyncStore.m" \
+  "$ROOT_DIR/src/SyncLogStore.m" \
+  "$ROOT_DIR/src/SyncTheme.m" \
   "$ROOT_DIR/src/PopoverViewController.m" \
+  "$ROOT_DIR/src/MainWindowController.m" \
+  "$ROOT_DIR/src/MainSyncViewController.m" \
+  "$ROOT_DIR/src/MainRecorderViewController.m" \
+  "$ROOT_DIR/src/MainArchiveViewController.m" \
+  "$ROOT_DIR/src/MainDiagnosticsViewController.m" \
+  "$ROOT_DIR/src/MainSettingsViewController.m" \
+  "$ROOT_DIR/src/MainAboutViewController.m" \
   "$ROOT_DIR/src/PhotoLibraryService.m" \
   "$ROOT_DIR/src/AirDropCoordinator.m" \
   "$ROOT_DIR/src/ScreenRecorderService.m" \
   "$ROOT_DIR/src/RecorderPreviewWindowController.m" \
-  "$ROOT_DIR/src/SyncStore.m" \
   -o "$MACOS_DIR/SyncPhoto"
 
 codesign --force --deep --sign - "$APP_DIR"

@@ -6,6 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)popoverDidUpdatePendingCount:(NSUInteger)pendingCount hasPendingConfirmation:(BOOL)hasPendingConfirmation;
 - (void)popoverWillOpenAirDropSheet;
 - (void)popoverDidFinishAirDropInteraction;
+- (void)popoverDidRequestOpenMainWindow;
 - (void)popoverDidRequestOpenRecorderWindow;
 - (void)popoverDidUpdateRecordingState:(BOOL)isRecording elapsed:(NSTimeInterval)elapsed;
 @end

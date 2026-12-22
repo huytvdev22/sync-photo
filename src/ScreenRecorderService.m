@@ -1,12 +1,15 @@
 #import "ScreenRecorderService.h"
 #import "SyncStore.h"
+#import "SyncLogStore.h"
 #import <CoreImage/CoreImage.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <os/lock.h>
 #import <math.h>
 
+NSNotificationName const SyncPhotoRecorderDidStartNotification = @"SyncPhotoRecorderDidStartNotification";
 NSNotificationName const SyncPhotoRecorderDidUpdateNotification = @"SyncPhotoRecorderDidUpdateNotification";
+NSNotificationName const SyncPhotoRecorderDidUpdatePreviewNotification = @"SyncPhotoRecorderDidUpdatePreviewNotification";
 NSNotificationName const SyncPhotoRecorderDidFinishNotification = @"SyncPhotoRecorderDidFinishNotification";
 
 #pragma mark - Ring Buffer
@@ -104,6 +107,9 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
 @property (nonatomic, assign, readwrite) BOOL isRecording;
 @property (nonatomic, assign, readwrite) BOOL isStopping;
 @property (nonatomic, assign, readwrite) NSTimeInterval elapsedSeconds;
+@property (nonatomic, assign, readwrite) double currentSysLevel;
+@property (nonatomic, assign, readwrite) double currentMicLevel;
+@property (nonatomic, strong, nullable, readwrite) NSURL *lastRecordedFileURL;
 
 @property (nonatomic, strong, nullable) SCStream *videoStream;
 @property (nonatomic, strong, nullable) SCStream *audioStream;
@@ -125,8 +131,6 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
 @property (nonatomic, assign) BOOL enableMic;
 @property (nonatomic, assign) BOOL autoDucking;
 @property (nonatomic, assign) BOOL didFinalizeCurrentRun;
-@property (nonatomic, assign) double currentSysLevel;
-@property (nonatomic, assign) double currentMicLevel;
 @property (nonatomic, assign) CFAbsoluteTime lastPreviewTime;
 @property (nonatomic, assign) SPRingBuffer *micRing;
 @property (nonatomic, assign) CMAudioFormatDescriptionRef mixAudioFormatDesc;
@@ -491,6 +495,8 @@ static size_t sp_round_even4(double value) {
             if ([self.delegate respondsToSelector:@selector(recorderDidStart)]) {
                 [self.delegate recorderDidStart];
             }
+            [[SyncLogStore sharedStore] logCategory:@"REC" message:[NSString stringWithFormat:@"Bắt đầu quay: %@ (%lux%lu)", win.owningApplication.applicationName ?: @"Cửa sổ", (unsigned long)outW, (unsigned long)outH]];
+            [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidStartNotification object:self];
             [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidUpdateNotification object:self];
         });
     }];
@@ -668,6 +674,15 @@ static size_t sp_round_even4(double value) {
     self.isRecording = NO;
     self.isStopping = NO;
 
+    if (fileURL) {
+        self.lastRecordedFileURL = fileURL;
+        [[SyncLogStore sharedStore] logCategory:@"REC" message:[NSString stringWithFormat:@"Đã lưu video: %@", fileURL.lastPathComponent]];
+    } else if (error) {
+        [[SyncLogStore sharedStore] logCategory:@"REC" message:[NSString stringWithFormat:@"Lỗi quay: %@", error.localizedDescription]];
+    } else {
+        [[SyncLogStore sharedStore] logCategory:@"REC" message:@"Đã dừng quay."];
+    }
+
     if ([self.delegate respondsToSelector:@selector(recorderDidFinishWithFileURL:error:)]) {
         [self.delegate recorderDidFinishWithFileURL:fileURL error:error];
     }
@@ -746,18 +761,21 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
         if (now - self.lastPreviewTime >= 0.14) {
             self.lastPreviewTime = now;
-            if ([self.delegate respondsToSelector:@selector(recorderDidUpdatePreviewImage:)]) {
-                CIImage *ci = [CIImage imageWithCVPixelBuffer:imgBuf];
-                CGImageRef cgImg = [self.previewCIContext createCGImage:ci fromRect:ci.extent];
-                if (cgImg) {
-                    NSImage *nsImg = [[NSImage alloc] initWithCGImage:cgImg size:NSMakeSize(CGImageGetWidth(cgImg), CGImageGetHeight(cgImg))];
-                    CGImageRelease(cgImg);
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        if (self.isRecording) {
+            CIImage *ci = [CIImage imageWithCVPixelBuffer:imgBuf];
+            CGImageRef cgImg = [self.previewCIContext createCGImage:ci fromRect:ci.extent];
+            if (cgImg) {
+                NSImage *nsImg = [[NSImage alloc] initWithCGImage:cgImg size:NSMakeSize(CGImageGetWidth(cgImg), CGImageGetHeight(cgImg))];
+                CGImageRelease(cgImg);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (self.isRecording) {
+                        if ([self.delegate respondsToSelector:@selector(recorderDidUpdatePreviewImage:)]) {
                             [self.delegate recorderDidUpdatePreviewImage:nsImg];
                         }
-                    });
-                }
+                        [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidUpdatePreviewNotification
+                                                                            object:self
+                                                                          userInfo:@{@"image": nsImg}];
+                    }
+                });
             }
         }
 

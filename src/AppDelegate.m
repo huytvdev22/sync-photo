@@ -1,13 +1,15 @@
 #import "AppDelegate.h"
 #import "PopoverViewController.h"
+#import "MainWindowController.h"
 #import "RecorderPreviewWindowController.h"
 #import "ScreenRecorderService.h"
 #import "SyncStore.h"
 
-@interface AppDelegate () <PopoverViewControllerDelegate, RecorderPreviewWindowDelegate>
+@interface AppDelegate () <PopoverViewControllerDelegate, MainWindowControllerDelegate, RecorderPreviewWindowDelegate>
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, strong) NSPopover *popover;
 @property (nonatomic, strong) PopoverViewController *popoverVC;
+@property (nonatomic, strong, nullable) MainWindowController *mainWindowController;
 @property (nonatomic, strong, nullable) RecorderPreviewWindowController *recorderWindowVC;
 @property (nonatomic, strong, nullable) id globalClickMonitor;
 @property (nonatomic, assign) BOOL isAirDropActive;
@@ -67,11 +69,74 @@
     NSMenuItem *appItem = [[NSMenuItem alloc] init];
     [mainMenu addItem:appItem];
     NSMenu *appMenu = [[NSMenu alloc] init];
+
+    NSMenuItem *openMain = [[NSMenuItem alloc] initWithTitle:@"Mở cửa sổ chính SyncPhoto"
+                                                      action:@selector(openMainWindow)
+                                               keyEquivalent:@"1"];
+    openMain.target = self;
+    [appMenu addItem:openMain];
+
+    NSMenuItem *settingsItem = [[NSMenuItem alloc] initWithTitle:@"Cài đặt..."
+                                                          action:@selector(openMainSettings)
+                                                   keyEquivalent:@","];
+    settingsItem.target = self;
+    [appMenu addItem:settingsItem];
+
+    [appMenu addItem:[NSMenuItem separatorItem]];
+
     [appMenu addItem:[[NSMenuItem alloc] initWithTitle:@"Thoát SyncPhoto"
                                                 action:@selector(terminate:)
                                          keyEquivalent:@"q"]];
     [appItem setSubmenu:appMenu];
+
+    NSMenuItem *windowItem = [[NSMenuItem alloc] init];
+    [mainMenu addItem:windowItem];
+    NSMenu *windowMenu = [[NSMenu alloc] initWithTitle:@"Cửa sổ"];
+    [windowMenu addItem:[[NSMenuItem alloc] initWithTitle:@"Đóng cửa sổ"
+                                                   action:@selector(performClose:)
+                                            keyEquivalent:@"w"]];
+    [windowItem setSubmenu:windowMenu];
+
     [NSApp setMainMenu:mainMenu];
+}
+
+- (void)ensureMainWindowController {
+    if (!self.mainWindowController) {
+        self.mainWindowController = [[MainWindowController alloc] init];
+        self.mainWindowController.delegate = self;
+        [self.mainWindowController updatePendingBadge:self.lastPendingCount];
+    }
+}
+
+- (void)openMainWindow {
+    [self openMainWindowWithTab:SyncMainTabHome];
+}
+
+- (void)openMainSettings {
+    [self openMainWindowWithTab:SyncMainTabSettings];
+}
+
+- (void)openMainWindowWithTab:(SyncMainTab)tab {
+    if (self.popover.isShown) {
+        [self closePopover];
+    }
+    [self ensureMainWindowController];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [self.mainWindowController showWindowWithTab:tab];
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
+    (void)sender; (void)flag;
+    [self openMainWindow];
+    return YES;
+}
+
+- (void)updateActivationPolicyIfNeeded {
+    BOOL mainVisible = self.mainWindowController.window.isVisible;
+    BOOL recVisible = self.recorderWindowVC.window.isVisible;
+    if (!mainVisible && !recVisible) {
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    }
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
@@ -100,7 +165,13 @@
 
     NSMenu *menu = [[NSMenu alloc] init];
 
-    NSMenuItem *openListItem = [[NSMenuItem alloc] initWithTitle:@"Mở danh sách đồng bộ"
+    NSMenuItem *openMainItem = [[NSMenuItem alloc] initWithTitle:@"Mở cửa sổ chính SyncPhoto"
+                                                          action:@selector(openMainWindow)
+                                                   keyEquivalent:@"1"];
+    openMainItem.target = self;
+    [menu addItem:openMainItem];
+
+    NSMenuItem *openListItem = [[NSMenuItem alloc] initWithTitle:@"Mở Popover nhanh"
                                                           action:@selector(showPopover)
                                                    keyEquivalent:@""];
     openListItem.target = self;
@@ -246,7 +317,12 @@
 - (void)popoverDidUpdatePendingCount:(NSUInteger)pendingCount hasPendingConfirmation:(BOOL)hasPendingConfirmation {
     self.lastPendingCount = pendingCount;
     self.lastHasPendingConfirmation = hasPendingConfirmation;
+    [self.mainWindowController updatePendingBadge:pendingCount];
     [self refreshStatusBarTitle];
+}
+
+- (void)popoverDidRequestOpenMainWindow {
+    [self openMainWindowWithTab:SyncMainTabHome];
 }
 
 - (void)popoverWillOpenAirDropSheet {
@@ -255,11 +331,33 @@
 
 - (void)popoverDidFinishAirDropInteraction {
     self.isAirDropActive = NO;
+    if (self.mainWindowController.window.isVisible) {
+        [NSApp activateIgnoringOtherApps:YES];
+        return;
+    }
     if (!self.popover.isShown) {
         [self showPopover];
     } else {
         [NSApp activateIgnoringOtherApps:YES];
     }
+}
+
+#pragma mark - MainWindowControllerDelegate
+
+- (void)mainWindowDidUpdatePendingCount:(NSUInteger)pendingCount hasPendingConfirmation:(BOOL)hasPendingConfirmation {
+    self.lastPendingCount = pendingCount;
+    self.lastHasPendingConfirmation = hasPendingConfirmation;
+    [self refreshStatusBarTitle];
+}
+
+- (void)mainWindowDidRequestPopOutMiniRecorder {
+    [self popoverDidRequestOpenRecorderWindow];
+}
+
+- (void)mainWindowDidClose {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self updateActivationPolicyIfNeeded];
+    });
 }
 
 - (void)popoverDidRequestOpenRecorderWindow {

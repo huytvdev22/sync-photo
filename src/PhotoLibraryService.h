@@ -3,6 +3,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+extern NSNotificationName const PhotoLibraryDidChangeNotification;
+
 @interface PendingMediaItem : NSObject
 @property (nonatomic, strong, nullable) PHAsset *asset;
 @property (nonatomic, strong, nullable) NSURL *recordingFileURL;
@@ -14,6 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL isVideo;
 @property (nonatomic, assign) BOOL isRecordingItem;
 @property (nonatomic, assign) BOOL isSkipped;
+@property (nonatomic, assign) BOOL isSynced;
 @property (nonatomic, assign) unsigned long long fileSizeBytes;
 @property (nonatomic, assign) NSTimeInterval durationSeconds;
 @end
@@ -28,6 +31,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)requestAuthorizationWithCompletion:(void (^)(BOOL authorized, PHAuthorizationStatus status))completion;
 
 - (NSArray<PendingMediaItem *> *)fetchPendingItems;
+- (NSArray<PendingMediaItem *> *)fetchSkippedItems;
+- (NSArray<PendingMediaItem *> *)fetchAllRecordingItems;
 
 - (void)requestThumbnailForItem:(PendingMediaItem *)item
                      targetSize:(CGSize)targetSize

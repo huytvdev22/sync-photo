@@ -1,5 +1,7 @@
 #import "SyncStore.h"
 
+NSNotificationName const SyncStoreDidChangeNotification = @"SyncStoreDidChangeNotification";
+
 static NSString * const kRecordingPrefix = @"rec:";
 
 @interface SyncStore ()
@@ -7,6 +9,7 @@ static NSString * const kRecordingPrefix = @"rec:";
 @property (nonatomic, strong) NSMutableSet<NSString *> *mutableSkippedIDs;
 @property (nonatomic, strong) NSURL *appSupportDirURL;
 @property (nonatomic, strong) NSURL *stateFileURL;
+@property (nonatomic, assign) BOOL didFinishInit;
 @end
 
 @implementation SyncStore
@@ -37,6 +40,7 @@ static NSString * const kRecordingPrefix = @"rec:";
         _excludeScreenshots = YES;
         _includeVideos = YES;
         _showSkippedAssets = NO;
+        _appThemeMode = 0;
         _recEnableMic = YES;
         _recAutoDucking = NO;
         _recResolution1080p = NO;
@@ -47,8 +51,17 @@ static NSString * const kRecordingPrefix = @"rec:";
         _appSupportDirURL = [self resolveAppSupportDirURL];
         _stateFileURL = [_appSupportDirURL URLByAppendingPathComponent:@"state.json"];
         [self load];
+        _didFinishInit = YES;
     }
     return self;
+}
+
+- (NSURL *)appSupportDirectoryURL {
+    return self.appSupportDirURL;
+}
+
+- (NSURL *)stateFileURL {
+    return _stateFileURL;
 }
 
 - (NSURL *)resolveAppSupportDirURL {
@@ -191,6 +204,9 @@ static NSString * const kRecordingPrefix = @"rec:";
     NSNumber *showSkipped = dict[@"showSkippedAssets"];
     if ([showSkipped isKindOfClass:[NSNumber class]]) self.showSkippedAssets = showSkipped.boolValue;
 
+    NSNumber *themeMode = dict[@"appThemeMode"];
+    if ([themeMode isKindOfClass:[NSNumber class]]) self.appThemeMode = MAX(0, MIN(1, themeMode.integerValue));
+
     NSNumber *recMic = dict[@"recEnableMic"];
     if ([recMic isKindOfClass:[NSNumber class]]) self.recEnableMic = recMic.boolValue;
 
@@ -252,6 +268,7 @@ static NSString * const kRecordingPrefix = @"rec:";
         @"excludeScreenshots": @(self.excludeScreenshots),
         @"includeVideos": @(self.includeVideos),
         @"showSkippedAssets": @(self.showSkippedAssets),
+        @"appThemeMode": @(self.appThemeMode),
         @"recEnableMic": @(self.recEnableMic),
         @"recAutoDucking": @(self.recAutoDucking),
         @"recResolution1080p": @(self.recResolution1080p),
@@ -270,6 +287,15 @@ static NSString * const kRecordingPrefix = @"rec:";
                                                      error:&err];
     if (!err && data) {
         [data writeToURL:self.stateFileURL atomically:YES];
+    }
+    if (self.didFinishInit) {
+        if ([NSThread isMainThread]) {
+            [[NSNotificationCenter defaultCenter] postNotificationName:SyncStoreDidChangeNotification object:self];
+        } else {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [[NSNotificationCenter defaultCenter] postNotificationName:SyncStoreDidChangeNotification object:self];
+            });
+        }
     }
 }
 

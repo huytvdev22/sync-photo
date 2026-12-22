@@ -112,6 +112,7 @@
 
 // UI Controls
 @property (nonatomic, strong) NSTextField *headerSubtitleLabel;
+@property (nonatomic, strong) NSButton *openMainWindowButton;
 @property (nonatomic, strong) NSButton *openRecorderWindowButton;
 @property (nonatomic, strong) NSButton *recordActionButton;
 @property (nonatomic, strong) NSButton *settingsButton;
@@ -169,6 +170,14 @@
                                              selector:@selector(onRecorderStateDidUpdate:)
                                                  name:SyncPhotoRecorderDidUpdateNotification
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(onExternalDataChanged:)
+                                                 name:SyncStoreDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(onExternalDataChanged:)
+                                                 name:PhotoLibraryDidChangeNotification
+                                               object:nil];
 
     [self syncRecorderHeaderFromService];
 
@@ -185,6 +194,11 @@
 - (void)onRecorderStateDidUpdate:(NSNotification *)note {
     (void)note;
     [self syncRecorderHeaderFromService];
+}
+
+- (void)onExternalDataChanged:(NSNotification *)note {
+    (void)note;
+    [self reloadDataAndNotify];
 }
 
 - (void)syncRecorderHeaderFromService {
@@ -222,6 +236,13 @@
     self.headerSubtitleLabel.textColor = [NSColor secondaryLabelColor];
     self.headerSubtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:self.headerSubtitleLabel];
+
+    self.openMainWindowButton = [self iconButtonWithSymbol:@"arrow.up.left.and.arrow.down.right"
+                                             fallbackTitle:@"⤢"
+                                                   toolTip:@"Mở cửa sổ chính SyncPhoto"
+                                                    action:@selector(onOpenMainWindow:)];
+    self.openMainWindowButton.controlSize = NSControlSizeSmall;
+    [root addSubview:self.openMainWindowButton];
 
     self.openRecorderWindowButton = [self iconButtonWithSymbol:@"macwindow"
                                                  fallbackTitle:@"❐"
@@ -391,7 +412,7 @@
 
         [self.headerSubtitleLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:2],
         [self.headerSubtitleLabel.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [self.headerSubtitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.openRecorderWindowButton.leadingAnchor constant:-6],
+        [self.headerSubtitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.openMainWindowButton.leadingAnchor constant:-6],
 
         [self.settingsButton.centerYAnchor constraintEqualToAnchor:titleLabel.bottomAnchor],
         [self.settingsButton.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-14],
@@ -410,6 +431,11 @@
         [self.openRecorderWindowButton.trailingAnchor constraintEqualToAnchor:self.recordActionButton.leadingAnchor constant:-4],
         [self.openRecorderWindowButton.widthAnchor constraintEqualToConstant:28],
         [self.openRecorderWindowButton.heightAnchor constraintEqualToConstant:22],
+
+        [self.openMainWindowButton.centerYAnchor constraintEqualToAnchor:self.settingsButton.centerYAnchor],
+        [self.openMainWindowButton.trailingAnchor constraintEqualToAnchor:self.openRecorderWindowButton.leadingAnchor constant:-4],
+        [self.openMainWindowButton.widthAnchor constraintEqualToConstant:26],
+        [self.openMainWindowButton.heightAnchor constraintEqualToConstant:24],
 
         [self.confirmBannerView.topAnchor constraintEqualToAnchor:self.headerSubtitleLabel.bottomAnchor constant:10],
         [self.confirmBannerView.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:14],
@@ -604,6 +630,11 @@
 }
 
 #pragma mark - Actions
+
+- (void)onOpenMainWindow:(id)sender {
+    (void)sender;
+    [self.delegate popoverDidRequestOpenMainWindow];
+}
 
 - (void)onOpenRecorderWindowOnly:(id)sender {
     (void)sender;
@@ -827,6 +858,12 @@
     (void)sender;
     SyncStore *store = [SyncStore sharedStore];
     NSMenu *menu = [[NSMenu alloc] init];
+
+    NSMenuItem *openMainItem = [[NSMenuItem alloc] initWithTitle:@"Mở cửa sổ chính SyncPhoto"
+                                                          action:@selector(onOpenMainWindow:)
+                                                   keyEquivalent:@"1"];
+    openMainItem.target = self;
+    [menu addItem:openMainItem];
 
     NSMenuItem *openRecorderItem = [[NSMenuItem alloc] initWithTitle:@"Mở cửa sổ Quay (FaceTime)"
                                                                action:@selector(onOpenRecorderWindowOnly:)
