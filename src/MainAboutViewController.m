@@ -37,15 +37,15 @@
     self.appNameLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:self.appNameLabel];
 
-    NSString *ver = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.2.0";
-    NSString *build = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"3";
+    NSString *ver = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.3.0";
+    NSString *build = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"4";
     self.versionLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"Phiên bản v%@ (build %@) · Universal macOS", ver, build]];
     self.versionLabel.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
     self.versionLabel.alignment = NSTextAlignmentCenter;
     self.versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:self.versionLabel];
 
-    self.descLabel = [NSTextField wrappingLabelWithString:@"Theo dõi ảnh & Live Photo mới trong Photos, đóng gói chuẩn .pvt giữ nguyên Live Photo & EXIF để gửi nhanh qua AirDrop sang iPhone cho Google Photos, kèm quay cửa sổ FaceTime ghi âm 2 chiều."];
+    self.descLabel = [NSTextField wrappingLabelWithString:@"Theo dõi ảnh & Live Photo mới trong Photos, đóng gói chuẩn .pvt giữ nguyên Live Photo & EXIF để gửi nhanh qua AirDrop sang iPhone cho Google Photos, kèm quay cửa sổ ứng dụng (FaceTime, Zalo, Meet...) ghi âm 2 chiều."];
     self.descLabel.font = [NSFont systemFontOfSize:13];
     self.descLabel.alignment = NSTextAlignmentCenter;
     self.descLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -57,11 +57,11 @@
     [root addSubview:self.highlightsCard];
 
     self.highlightsLabel = [NSTextField wrappingLabelWithString:
-        @"Điểm mới trên bản v1.2.0:\n"
-        @"• Cửa sổ chính 2 cột tối giản (Sidebar thu gọn được, Dark Mode sâu & nút pill cam nổi bật).\n"
-        @"• Tab Đồng bộ tự động đổi giữa Hero tối giản (khi hết ảnh) và Lưới thumbnail lớn (khi có ảnh chờ).\n"
-        @"• Tích hợp sẵn Quay FaceTime ngay trong Sidebar + nút tách cửa sổ Mini Floating khi đang gọi.\n"
-        @"• Thêm tab Thư viện & Tệp (khôi phục ảnh bỏ qua, dọn file Recordings), Chẩn đoán 3 quyền macOS & Nhật ký."];
+        @"Điểm mới trên bản v1.3.0:\n"
+        @"• Gộp hoàn toàn trình quay vào tab Quay màn hình trong Cửa sổ chính và reset đồng hồ 00:00 sau khi dừng.\n"
+        @"• Thêm ô tìm kiếm cửa sổ realtime (Zalo, FaceTime, Meet...) và lưu danh sách cấu hình Preset vào state.json.\n"
+        @"• Tự động dừng quay khi cửa sổ đóng (mặc định bật) hoặc khi im lặng 2 chiều quá X giây (tuỳ chọn).\n"
+        @"• Theo dõi nhẹ bằng CGWindowListCopyWindowInfo, gợi ý quay nhanh ● Quay <Tên>? trên Menu Bar & Popover."];
     self.highlightsLabel.font = [NSFont systemFontOfSize:12.5];
     self.highlightsLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [self.highlightsCard addSubview:self.highlightsLabel];

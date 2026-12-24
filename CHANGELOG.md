@@ -1,5 +1,22 @@
 # Lịch sử phát hành SyncPhoto
 
+## v1.3.0 (2026-12-24)
+
+### Tính năng mới & Cải tiến
+* **Gộp hoàn toàn trình quay vào Cửa sổ chính (`Quay màn hình`):**
+  * Xoá hẳn popup quay rời cũ và nút *Tách cửa sổ mini*; mọi thao tác mở quay (từ Popover, Menu Bar, tab *Đồng bộ*) đều mở thẳng Cửa sổ chính ở tab **`Quay màn hình`** (đổi tên từ *Quay FaceTime*).
+  * Khắc phục lỗi dừng quay xong nhưng đồng hồ vẫn giữ thời gian cũ — tự động reset về `00:00` và làm sạch trạng thái meter/cửa sổ.
+* **Tìm kiếm cửa sổ & lưu cấu hình màn hình quay (Preset):**
+  * Thêm ô tìm kiếm (`NSSearchField`) lọc realtime cửa sổ đang mở theo tên app, bundle ID hoặc tiêu đề (FaceTime, Zalo, Meet...).
+  * Lưu/quản lý danh sách cấu hình màn hình quay ngay trong `state.json` (schema v4, tương thích ngược bản cũ và tạo sẵn preset mặc định cho **FaceTime**).
+  * Mỗi preset hỗ trợ: tên gợi nhớ, App (`bundleIdentifier`/`appName`), từ khoá tiêu đề tuỳ chọn, tuỳ chọn **Chỉ gợi ý khi App mở ≥ 2 cửa sổ** (tránh gợi ý nhầm cửa sổ chat Zalo / màn hình chờ FaceTime) và bật/tắt gợi ý nhanh.
+* **Tự động dừng khi kết thúc cuộc gọi:**
+  * **Mặc định bật:** tự động dừng và lưu MP4 khi cửa sổ đang quay bị đóng/biến mất.
+  * **Tuỳ chọn thêm (mặc định tắt):** tự động dừng khi im lặng cả 2 chiều (Loa App & Mic) quá X giây (mặc định `20s`), hỗ trợ chỉnh các mức `10s / 15s / 20s / 30s / 45s / 60s / 120s`, lưu vào `state.json` và hiển thị rõ lý do tự dừng trên thanh trạng thái & nhật ký.
+* **Gợi ý quay nhanh nhẹ trên Menu Bar:**
+  * Dùng `WindowWatcherService` (`CGWindowListCopyWindowInfo`) chỉ quét khi không đang quay và có ít nhất 1 app trong danh sách preset đang chạy.
+  * Khi khớp cấu hình có bật gợi ý: đổi nhãn icon Menu Bar thành **`● Quay <Tên>?`**, hiện banner đầu Popover gồm 3 nút **`● Quay ngay`**, **`Tuỳ chỉnh`**, **`Bỏ qua`**, và thêm mục **`● Quay ngay`** trong menu chuột phải icon Menu Bar.
+
 ## v1.2.0 (2026-12-22)
 
 ### Tính năng mới

@@ -259,7 +259,7 @@
     NSSwitch *rmSw = nil, *rdSw = nil;
     NSView *rr1 = [self addSwitchRowToCard:self.recCard
                                      title:@"Bật Microphone mặc định"
-                                  subtitle:@"Tự động thu âm 2 chiều khi bắt đầu quay FaceTime"
+                                  subtitle:@"Tự động thu âm 2 chiều khi bắt đầu quay màn hình"
                                     switch:&rmSw
                                     action:@selector(onRecorderDefaultsChanged:)
                                  topAnchor:rfLbl.bottomAnchor

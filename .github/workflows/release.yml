@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Phiên bản phát hành (ví dụ: v1.2.0)'
+        description: 'Phiên bản phát hành (ví dụ: v1.3.0)'
         required: true
-        default: 'v1.2.0'
+        default: 'v1.3.0'
 
 permissions:
   contents: write
@@ -50,11 +50,11 @@ jobs:
           Ứng dụng Menu Bar nhỏ gọn cho macOS giúp theo dõi ảnh mới trong Apple Photos (bao gồm ảnh chụp FaceTime Live Photo) và gửi nhanh qua AirDrop sang iPhone mà vẫn giữ nguyên **Live Photo** cùng metadata/EXIF cho Google Photos.
 
           ### Có gì mới trong bản phát hành __TAG__
-          - **Cửa sổ chính 2 cột tối giản (song song Menu Bar Popover):** Giao diện nền tối sâu `#111111`, accent cam `#F6821F` (có tùy chọn chuyển theo hệ thống macOS), Sidebar trái thu gọn mượt mà (`208pt` ↔ `68pt`), mở nhanh bằng nút **`⤢`** trên Popover, chuột phải icon Menu Bar hoặc **`Cmd + 1`** / **`Cmd + ,`**; tự hiện Dock icon khi cửa sổ mở và ẩn về Menu Bar khi đóng.
-          - **Tab Đồng bộ thông minh:** Tự chuyển giữa giao diện Hero tối giản (khi hết ảnh hoặc thiếu quyền Photos) và lưới thumbnail lớn (`NSCollectionView`) có badge `LIVE`/`REC`/`VIDEO`/`ẢNH` khi có mục chờ gửi.
-          - **Tab Quay FaceTime & Cửa sổ Mini Floating:** Nhúng trình chọn cửa sổ, preview thời gian thực, chỉnh khung hình Dọc/Ngang, thanh trượt & meter âm lượng App/Mic ngay trong Sidebar, kèm nút **`Tách cửa sổ mini`** luôn nổi gọn (`NSFloatingWindowLevel`) khi đang gọi.
-          - **Tab Thư viện & Tệp, Chẩn đoán, Cài đặt & Thông tin:** Quản lý/khôi phục ảnh bỏ qua, quản lý & dọn tệp `Recordings/`, kiểm tra 3 quyền macOS (*Photos*, *Screen Recording*, *Microphone*) kèm nhật ký hoạt động, tách riêng toàn bộ bộ lọc & cấu hình bằng công tắc trực quan.
-          - **Giữ nguyên tính năng cốt lõi:** Đóng gói Live Photo `.pvt` giữ nguyên EXIF cho Google Photos, Universal Binary (**Apple Silicon `arm64`** & **Intel `x86_64`**), macOS 14.0+.
+          - **Gộp hoàn toàn trình quay vào tab Quay màn hình:** Loại bỏ hẳn popup quay rời cũ và nút *Tách cửa sổ mini*; mọi thao tác mở quay đều mở thẳng Cửa sổ chính ở tab **Quay màn hình** (đổi tên từ *Quay FaceTime*) và reset đồng hồ về `00:00` khi dừng quay.
+          - **Tìm kiếm & lưu Preset màn hình quay:** Thêm `NSSearchField` lọc realtime cửa sổ đang mở (FaceTime, Zalo, Meet...); lưu/quản lý cấu hình vào `state.json` (tương thích ngược, tạo sẵn FaceTime, hỗ trợ lọc tiêu đề, *chỉ gợi ý khi App mở ≥ 2 cửa sổ* và bật/tắt gợi ý nhanh).
+          - **Tự động dừng khi kết thúc cuộc gọi:** Mặc định tự dừng & lưu MP4 khi cửa sổ đang quay bị đóng; tuỳ chọn thêm tự dừng khi im lặng cả 2 chiều (Loa App & Mic) quá X giây (mặc định `20s`), hiển thị rõ lý do tự dừng.
+          - **Gợi ý quay nhanh nhẹ trên Menu Bar:** Dùng `WindowWatcherService` (`CGWindowListCopyWindowInfo`, chỉ quét khi không đang quay và có app preset đang chạy) để đổi nhãn icon Menu Bar thành **`● Quay <Tên>?`**, hiện banner 3 nút (**`● Quay ngay`**, **`Tuỳ chỉnh`**, **`Bỏ qua`**) ở đầu Popover và mục **`● Quay ngay`** trên menu chuột phải.
+          - **Giữ nguyên tính năng cốt lõi:** Cửa sổ chính 2 cột tối giản (6 tab), đóng gói Live Photo `.pvt` giữ nguyên EXIF cho Google Photos, Universal Binary (**Apple Silicon `arm64`** & **Intel `x86_64`**), macOS 14.0+.
 
           ### Hướng dẫn cài đặt trên máy Mac
           1. Tải file **`SyncPhoto-__TAG__-macOS.dmg`** bên dưới, mở lên và kéo **`SyncPhoto.app`** vào thư mục **`Applications`**.

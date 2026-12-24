@@ -74,6 +74,25 @@
     }
 }
 
+- (BOOL)isAccessibilityElement {
+    return YES;
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+    return NSAccessibilityButtonRole;
+}
+
+- (NSString *)accessibilityLabel {
+    return self.titleText;
+}
+
+- (BOOL)accessibilityPerformPress {
+    if (self.onSelect) {
+        self.onSelect(self.tab);
+    }
+    return YES;
+}
+
 - (void)setIsActive:(BOOL)isActive {
     _isActive = isActive;
     [self setNeedsDisplay:YES];
@@ -179,7 +198,7 @@
 
 #pragma mark - MainWindowController
 
-@interface MainWindowController () <NSWindowDelegate, MainSyncViewControllerDelegate, MainRecorderViewControllerDelegate, MainSettingsViewControllerDelegate>
+@interface MainWindowController () <NSWindowDelegate, MainSyncViewControllerDelegate, MainSettingsViewControllerDelegate>
 
 @property (nonatomic, assign, readwrite) SyncMainTab currentTab;
 @property (nonatomic, assign) BOOL isSidebarCollapsed;
@@ -215,11 +234,11 @@
                               NSWindowStyleMaskMiniaturizable |
                               NSWindowStyleMaskResizable |
                               NSWindowStyleMaskFullSizeContentView);
-    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 880, 600)
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 940, 710)
                                                 styleMask:mask
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
-    win.minSize = NSMakeSize(740, 520);
+    win.minSize = NSMakeSize(820, 670);
     win.title = @"SyncPhoto";
     win.titleVisibility = NSWindowTitleHidden;
     win.titlebarAppearsTransparent = YES;
@@ -236,7 +255,6 @@
         _syncVC.delegate = self;
 
         _recorderVC = [[MainRecorderViewController alloc] init];
-        _recorderVC.delegate = self;
 
         _archiveVC = [[MainArchiveViewController alloc] init];
         _diagnosticsVC = [[MainDiagnosticsViewController alloc] init];
@@ -303,7 +321,7 @@
     __weak typeof(self) weakSelf = self;
     NSArray<NSDictionary *> *specs = @[
         @{@"tab": @(SyncMainTabHome), @"title": @"Đồng bộ", @"symbol": @"globe"},
-        @{@"tab": @(SyncMainTabRecorder), @"title": @"Quay FaceTime", @"symbol": @"video"},
+        @{@"tab": @(SyncMainTabRecorder), @"title": @"Quay màn hình", @"symbol": @"video"},
         @{@"tab": @(SyncMainTabArchive), @"title": @"Thư viện & Tệp", @"symbol": @"tray.full"},
         @{@"tab": @(SyncMainTabDiagnostics), @"title": @"Chẩn đoán", @"symbol": @"waveform.path.ecg"},
         @{@"tab": @(SyncMainTabSettings), @"title": @"Cài đặt", @"symbol": @"gearshape"},
@@ -356,7 +374,7 @@
     self.contentContainerView.translatesAutoresizingMaskIntoConstraints = NO;
     [self.rightContainerView addSubview:self.contentContainerView];
 
-    NSString *ver = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.2.0";
+    NSString *ver = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.3.0";
     self.footerLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"v%@  |  SyncPhoto for macOS", ver]];
     self.footerLabel.font = [NSFont systemFontOfSize:11];
     self.footerLabel.alignment = NSTextAlignmentCenter;
@@ -417,6 +435,11 @@
     [self switchToTab:tab];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+}
+
+- (void)showWindowWithRecorderPreselectingWindowID:(CGWindowID)windowID {
+    [self.recorderVC preselectWindowID:windowID];
+    [self showWindowWithTab:SyncMainTabRecorder];
 }
 
 - (void)reloadSyncData {
@@ -549,10 +572,6 @@
 
 - (void)mainSyncDidRequestOpenRecorderTab {
     [self switchToTab:SyncMainTabRecorder];
-}
-
-- (void)mainRecorderDidRequestPopOutMiniWindow {
-    [self.delegate mainWindowDidRequestPopOutMiniRecorder];
 }
 
 - (void)mainSettingsDidChangeTheme {

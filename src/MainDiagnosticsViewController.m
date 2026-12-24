@@ -358,7 +358,7 @@
     // 2. Screen Capture
     BOOL scOk = CGPreflightScreenCaptureAccess();
     self.screenDot.layer.backgroundColor = scOk ? [NSColor systemGreenColor].CGColor : [SyncTheme dangerColor].CGColor;
-    self.screenStatusLabel.stringValue = scOk ? @"Đã cấp quyền quay màn hình & âm thanh hệ thống" : @"Chưa cấp quyền (cần cho tính năng Quay FaceTime)";
+    self.screenStatusLabel.stringValue = scOk ? @"Đã cấp quyền quay màn hình & âm thanh hệ thống" : @"Chưa cấp quyền (cần cho tính năng Quay màn hình)";
     self.screenStatusLabel.textColor = scOk ? [NSColor systemGreenColor] : [SyncTheme dangerColor];
 
     // 3. Mic

@@ -4,6 +4,28 @@ NS_ASSUME_NONNULL_BEGIN
 
 extern NSNotificationName const SyncStoreDidChangeNotification;
 
+/// Cấu hình màn hình quay nhanh (Preset) lưu trong state.json.
+@interface SyncRecorderPreset : NSObject <NSCopying>
+
+@property (nonatomic, copy) NSString *presetID;
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, copy, nullable) NSString *bundleIdentifier;
+@property (nonatomic, copy) NSString *appName;
+@property (nonatomic, copy, nullable) NSString *titleKeyword;
+/// Chỉ gợi ý quay nhanh khi App đang mở >= 2 cửa sổ hợp lệ (tránh gợi ý nhầm màn hình chờ/chat).
+@property (nonatomic, assign) BOOL requireMultipleWindows;
+@property (nonatomic, assign) BOOL autoSuggestEnabled;
+
++ (instancetype)defaultFaceTimePreset;
++ (nullable instancetype)fromDictionary:(NSDictionary *)dict;
+- (NSDictionary *)toDictionary;
+
+- (BOOL)matchesBundleID:(nullable NSString *)bundleID
+                appName:(nullable NSString *)appName
+                  title:(nullable NSString *)title;
+
+@end
+
 /// Lưu trữ bền vững trạng thái đồng bộ và cấu hình quay màn hình của SyncPhoto.
 @interface SyncStore : NSObject
 
@@ -22,6 +44,14 @@ extern NSNotificationName const SyncStoreDidChangeNotification;
 @property (nonatomic, assign) float recSysVolume;
 @property (nonatomic, assign) float recMicVolume;
 @property (nonatomic, copy, nullable) NSString *recPreferredMicID;
+
+// Tự động dừng khi kết thúc cuộc gọi
+@property (nonatomic, assign) BOOL recAutoStopOnWindowClose;
+@property (nonatomic, assign) BOOL recAutoStopOnSilence;
+@property (nonatomic, assign) NSInteger recSilenceTimeoutSeconds;
+
+// Danh sách cấu hình màn hình quay đã lưu
+@property (nonatomic, copy) NSArray<SyncRecorderPreset *> *recPresets;
 
 @property (nonatomic, copy, readonly) NSSet<NSString *> *syncedAssetIDs;
 @property (nonatomic, copy, readonly) NSSet<NSString *> *skippedAssetIDs;
@@ -43,6 +73,11 @@ extern NSNotificationName const SyncStoreDidChangeNotification;
 - (void)markAssetsAsSkipped:(NSArray<NSString *> *)localIdentifiers;
 - (void)restoreSkippedAssets:(NSArray<NSString *> *)localIdentifiers;
 - (void)resetSyncSinceDate:(nullable NSDate *)date clearPending:(BOOL)clearPending;
+
+- (void)addOrUpdateRecorderPreset:(SyncRecorderPreset *)preset;
+- (void)removeRecorderPresetWithID:(NSString *)presetID;
+- (nullable SyncRecorderPreset *)recorderPresetWithID:(NSString *)presetID;
+
 - (void)save;
 
 @end

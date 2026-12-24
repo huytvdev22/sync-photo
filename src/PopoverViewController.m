@@ -2,6 +2,7 @@
 #import "PhotoLibraryService.h"
 #import "AirDropCoordinator.h"
 #import "ScreenRecorderService.h"
+#import "WindowWatcherService.h"
 #import "SyncStore.h"
 #import <ServiceManagement/ServiceManagement.h>
 
@@ -118,9 +119,16 @@
 @property (nonatomic, strong) NSButton *settingsButton;
 @property (nonatomic, strong) NSButton *refreshButton;
 
+@property (nonatomic, strong) NSView *suggestBannerView;
+@property (nonatomic, strong) NSTextField *suggestLabel;
+@property (nonatomic, strong) NSButton *suggestRecordBtn;
+@property (nonatomic, strong) NSLayoutConstraint *suggestBannerHeightConstraint;
+@property (nonatomic, strong) NSLayoutConstraint *suggestBannerTopConstraint;
+
 @property (nonatomic, strong) NSView *confirmBannerView;
 @property (nonatomic, strong) NSTextField *confirmLabel;
 @property (nonatomic, strong) NSLayoutConstraint *confirmBannerHeightConstraint;
+@property (nonatomic, strong) NSLayoutConstraint *confirmBannerTopConstraint;
 
 @property (nonatomic, strong) NSButton *selectAllCheckbox;
 @property (nonatomic, strong) NSButton *skipSelectedButton;
@@ -171,6 +179,10 @@
                                                  name:SyncPhotoRecorderDidUpdateNotification
                                                object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(onWindowSuggestionChanged:)
+                                                 name:SyncWindowWatcherDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(onExternalDataChanged:)
                                                  name:SyncStoreDidChangeNotification
                                                object:nil];
@@ -180,6 +192,7 @@
                                                object:nil];
 
     [self syncRecorderHeaderFromService];
+    [self updateSuggestionBanner];
 
     [[PhotoLibraryService sharedService] requestAuthorizationWithCompletion:^(BOOL authorized, PHAuthorizationStatus status) {
         (void)authorized; (void)status;
@@ -194,6 +207,12 @@
 - (void)onRecorderStateDidUpdate:(NSNotification *)note {
     (void)note;
     [self syncRecorderHeaderFromService];
+    [self updateSuggestionBanner];
+}
+
+- (void)onWindowSuggestionChanged:(NSNotification *)note {
+    (void)note;
+    [self updateSuggestionBanner];
 }
 
 - (void)onExternalDataChanged:(NSNotification *)note {
@@ -246,7 +265,7 @@
 
     self.openRecorderWindowButton = [self iconButtonWithSymbol:@"macwindow"
                                                  fallbackTitle:@"❐"
-                                                       toolTip:@"Mở cửa sổ xem trước & chỉnh âm lượng"
+                                                       toolTip:@"Mở tab Quay màn hình trong Cửa sổ chính"
                                                         action:@selector(onOpenRecorderWindowOnly:)];
     self.openRecorderWindowButton.controlSize = NSControlSizeSmall;
     self.openRecorderWindowButton.hidden = YES;
@@ -255,7 +274,7 @@
     self.recordActionButton = [NSButton buttonWithTitle:@"● Quay" target:self action:@selector(onToggleOrOpenRecorder:)];
     self.recordActionButton.bezelStyle = NSBezelStyleRounded;
     self.recordActionButton.controlSize = NSControlSizeSmall;
-    self.recordActionButton.toolTip = @"Mở cửa sổ xem trước & quay màn hình (ghi âm 2 chiều)";
+    self.recordActionButton.toolTip = @"Mở tab Quay màn hình (ghi âm 2 chiều)";
     self.recordActionButton.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:self.recordActionButton];
 
@@ -270,6 +289,60 @@
                                              toolTip:@"Tuỳ chọn"
                                               action:@selector(onShowSettingsMenu:)];
     [root addSubview:self.settingsButton];
+
+    // 1.5. Banner gợi ý quay nhanh từ WindowWatcherService
+    self.suggestBannerView = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.suggestBannerView.wantsLayer = YES;
+    self.suggestBannerView.layer.backgroundColor = [[NSColor colorWithSRGBRed:0.96 green:0.51 blue:0.12 alpha:1.0] colorWithAlphaComponent:0.14].CGColor;
+    self.suggestBannerView.layer.borderColor = [[NSColor colorWithSRGBRed:0.96 green:0.51 blue:0.12 alpha:1.0] colorWithAlphaComponent:0.45].CGColor;
+    self.suggestBannerView.layer.borderWidth = 1.0;
+    self.suggestBannerView.layer.cornerRadius = 8.0;
+    self.suggestBannerView.hidden = YES;
+    self.suggestBannerView.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:self.suggestBannerView];
+
+    self.suggestLabel = [NSTextField labelWithString:@""];
+    self.suggestLabel.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    self.suggestLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.suggestLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.suggestBannerView addSubview:self.suggestLabel];
+
+    self.suggestRecordBtn = [NSButton buttonWithTitle:@"● Quay ngay" target:self action:@selector(onQuickRecordSuggestion:)];
+    self.suggestRecordBtn.bezelStyle = NSBezelStyleRounded;
+    self.suggestRecordBtn.controlSize = NSControlSizeSmall;
+    self.suggestRecordBtn.contentTintColor = [NSColor systemRedColor];
+    self.suggestRecordBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.suggestBannerView addSubview:self.suggestRecordBtn];
+
+    NSButton *suggestCustomizeBtn = [NSButton buttonWithTitle:@"Tuỳ chỉnh" target:self action:@selector(onCustomizeSuggestion:)];
+    suggestCustomizeBtn.bezelStyle = NSBezelStyleRounded;
+    suggestCustomizeBtn.controlSize = NSControlSizeSmall;
+    suggestCustomizeBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.suggestBannerView addSubview:suggestCustomizeBtn];
+
+    NSButton *suggestDismissBtn = [NSButton buttonWithTitle:@"Bỏ qua" target:self action:@selector(onDismissSuggestion:)];
+    suggestDismissBtn.bezelStyle = NSBezelStyleRounded;
+    suggestDismissBtn.controlSize = NSControlSizeSmall;
+    suggestDismissBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.suggestBannerView addSubview:suggestDismissBtn];
+
+    self.suggestBannerHeightConstraint = [self.suggestBannerView.heightAnchor constraintEqualToConstant:0];
+    self.suggestBannerTopConstraint = [self.suggestBannerView.topAnchor constraintEqualToAnchor:self.headerSubtitleLabel.bottomAnchor constant:0];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [self.suggestLabel.topAnchor constraintEqualToAnchor:self.suggestBannerView.topAnchor constant:8],
+        [self.suggestLabel.leadingAnchor constraintEqualToAnchor:self.suggestBannerView.leadingAnchor constant:10],
+        [self.suggestLabel.trailingAnchor constraintEqualToAnchor:self.suggestBannerView.trailingAnchor constant:-10],
+
+        [self.suggestRecordBtn.topAnchor constraintEqualToAnchor:self.suggestLabel.bottomAnchor constant:8],
+        [self.suggestRecordBtn.leadingAnchor constraintEqualToAnchor:self.suggestBannerView.leadingAnchor constant:10],
+
+        [suggestCustomizeBtn.centerYAnchor constraintEqualToAnchor:self.suggestRecordBtn.centerYAnchor],
+        [suggestCustomizeBtn.leadingAnchor constraintEqualToAnchor:self.suggestRecordBtn.trailingAnchor constant:6],
+
+        [suggestDismissBtn.centerYAnchor constraintEqualToAnchor:self.suggestRecordBtn.centerYAnchor],
+        [suggestDismissBtn.leadingAnchor constraintEqualToAnchor:suggestCustomizeBtn.trailingAnchor constant:6],
+    ]];
 
     // 2. Banner xác nhận đã nhận trên iPhone
     self.confirmBannerView = [[NSView alloc] initWithFrame:NSZeroRect];
@@ -303,6 +376,7 @@
     [self.confirmBannerView addSubview:dismissConfirmBtn];
 
     self.confirmBannerHeightConstraint = [self.confirmBannerView.heightAnchor constraintEqualToConstant:0];
+    self.confirmBannerTopConstraint = [self.confirmBannerView.topAnchor constraintEqualToAnchor:self.suggestBannerView.bottomAnchor constant:8];
 
     [NSLayoutConstraint activateConstraints:@[
         [self.confirmLabel.topAnchor constraintEqualToAnchor:self.confirmBannerView.topAnchor constant:8],
@@ -437,7 +511,12 @@
         [self.openMainWindowButton.widthAnchor constraintEqualToConstant:26],
         [self.openMainWindowButton.heightAnchor constraintEqualToConstant:24],
 
-        [self.confirmBannerView.topAnchor constraintEqualToAnchor:self.headerSubtitleLabel.bottomAnchor constant:10],
+        self.suggestBannerTopConstraint,
+        [self.suggestBannerView.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:14],
+        [self.suggestBannerView.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-14],
+        self.suggestBannerHeightConstraint,
+
+        self.confirmBannerTopConstraint,
         [self.confirmBannerView.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:14],
         [self.confirmBannerView.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-14],
         self.confirmBannerHeightConstraint,
@@ -506,7 +585,7 @@
         [self.tableView reloadData];
         self.headerSubtitleLabel.stringValue = @"Chưa được cấp quyền Photos";
         self.emptyTitleLabel.stringValue = @"Cần quyền truy cập Photos";
-        self.emptyDescLabel.stringValue = @"Hãy cấp quyền đọc thư viện ảnh trong System Settings > Privacy & Security > Photos rồi bấm làm mới (hoặc bấm ● Quay để quay FaceTime).";
+        self.emptyDescLabel.stringValue = @"Hãy cấp quyền đọc thư viện ảnh trong System Settings > Privacy & Security > Photos rồi bấm làm mới (hoặc bấm ● Quay để quay màn hình).";
         self.openPrivacyButton.hidden = NO;
         self.emptyStateView.hidden = NO;
         self.tableScrollView.hidden = YES;
@@ -536,6 +615,24 @@
     [self updateUIStates];
 }
 
+- (void)updateSuggestionBanner {
+    if (!self.suggestBannerView) return;
+    ScreenRecorderService *rec = [ScreenRecorderService sharedService];
+    SyncSuggestedWindow *sug = [WindowWatcherService sharedService].currentSuggestion;
+    BOOL showSuggest = (sug != nil && !rec.isRecording && !rec.isStopping);
+    BOOL showConfirm = (!self.confirmBannerView.hidden && [SyncStore sharedStore].pendingConfirmationAssetIDs.count > 0);
+
+    self.suggestBannerView.hidden = !showSuggest;
+    self.suggestBannerHeightConstraint.constant = showSuggest ? 64.0 : 0.0;
+    self.suggestBannerTopConstraint.constant = showSuggest ? 8.0 : 0.0;
+    self.confirmBannerTopConstraint.constant = (showSuggest && showConfirm) ? 6.0 : (showConfirm ? 8.0 : 0.0);
+
+    if (showSuggest) {
+        NSString *name = sug.preset.name.length > 0 ? sug.preset.name : sug.appName;
+        self.suggestLabel.stringValue = [NSString stringWithFormat:@"Phát hiện %@ — quay màn hình ngay?", name];
+    }
+}
+
 - (void)updateConfirmationBanner {
     NSArray<NSString *> *pendingIDs = [SyncStore sharedStore].pendingConfirmationAssetIDs;
     BOOL hasPending = (pendingIDs.count > 0);
@@ -545,6 +642,7 @@
         self.confirmLabel.stringValue = [NSString stringWithFormat:@"Đã đẩy %lu mục qua AirDrop. iPhone đã nhận đủ chưa?",
                                          (unsigned long)pendingIDs.count];
     }
+    [self updateSuggestionBanner];
 }
 
 - (void)updateUIStates {
@@ -649,6 +747,32 @@
     } else {
         [self.delegate popoverDidRequestOpenRecorderWindow];
     }
+}
+
+- (void)onQuickRecordSuggestion:(id)sender {
+    (void)sender;
+    SyncSuggestedWindow *sug = [WindowWatcherService sharedService].currentSuggestion;
+    if (!sug) {
+        [self updateSuggestionBanner];
+        return;
+    }
+    [self.delegate popoverDidRequestQuickRecordWindowID:sug.windowID];
+}
+
+- (void)onCustomizeSuggestion:(id)sender {
+    (void)sender;
+    SyncSuggestedWindow *sug = [WindowWatcherService sharedService].currentSuggestion;
+    if (sug) {
+        [self.delegate popoverDidRequestOpenRecorderWithWindowID:sug.windowID];
+    } else {
+        [self.delegate popoverDidRequestOpenRecorderWindow];
+    }
+}
+
+- (void)onDismissSuggestion:(id)sender {
+    (void)sender;
+    [[WindowWatcherService sharedService] dismissCurrentSuggestion];
+    [self updateSuggestionBanner];
 }
 
 - (void)onRefresh:(id)sender {
@@ -865,7 +989,7 @@
     openMainItem.target = self;
     [menu addItem:openMainItem];
 
-    NSMenuItem *openRecorderItem = [[NSMenuItem alloc] initWithTitle:@"Mở cửa sổ Quay (FaceTime)"
+    NSMenuItem *openRecorderItem = [[NSMenuItem alloc] initWithTitle:@"Mở tab Quay màn hình"
                                                                action:@selector(onOpenRecorderWindowOnly:)
                                                         keyEquivalent:@""];
     openRecorderItem.target = self;

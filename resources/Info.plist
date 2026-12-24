@@ -17,9 +17,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.0</string>
+    <string>1.3.0</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>4</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -27,9 +27,9 @@
     <key>NSPhotoLibraryUsageDescription</key>
     <string>SyncPhoto cần quyền đọc thư viện Photos để phát hiện ảnh mới và đóng gói gửi qua AirDrop sang iPhone.</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>SyncPhoto cần quyền quay màn hình và âm thanh hệ thống để ghi lại cửa sổ FaceTime kèm tiếng 2 chiều.</string>
+    <string>SyncPhoto cần quyền quay màn hình và âm thanh hệ thống để ghi lại cửa sổ ứng dụng (FaceTime, Zalo, Meet...) kèm tiếng 2 chiều.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>SyncPhoto cần quyền Microphone để ghi âm giọng nói của bạn khi quay cuộc gọi FaceTime.</string>
+    <string>SyncPhoto cần quyền Microphone để ghi âm giọng nói của bạn khi quay màn hình / cuộc gọi.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

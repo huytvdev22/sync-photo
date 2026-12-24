@@ -1,16 +1,15 @@
 #import "AppDelegate.h"
 #import "PopoverViewController.h"
 #import "MainWindowController.h"
-#import "RecorderPreviewWindowController.h"
 #import "ScreenRecorderService.h"
+#import "WindowWatcherService.h"
 #import "SyncStore.h"
 
-@interface AppDelegate () <PopoverViewControllerDelegate, MainWindowControllerDelegate, RecorderPreviewWindowDelegate>
+@interface AppDelegate () <PopoverViewControllerDelegate, MainWindowControllerDelegate>
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, strong) NSPopover *popover;
 @property (nonatomic, strong) PopoverViewController *popoverVC;
 @property (nonatomic, strong, nullable) MainWindowController *mainWindowController;
-@property (nonatomic, strong, nullable) RecorderPreviewWindowController *recorderWindowVC;
 @property (nonatomic, strong, nullable) id globalClickMonitor;
 @property (nonatomic, assign) BOOL isAirDropActive;
 
@@ -46,22 +45,30 @@
     self.popoverVC.delegate = self;
 
     self.popover = [[NSPopover alloc] init];
-    self.popover.contentSize = NSMakeSize(420, 540);
+    self.popover.contentSize = NSMakeSize(420, 560);
     self.popover.behavior = NSPopoverBehaviorApplicationDefined;
     self.popover.animates = YES;
     self.popover.contentViewController = self.popoverVC;
 
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(onRecorderDidUpdate:)
-                                                 name:SyncPhotoRecorderDidUpdateNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(onRecorderDidFinish:)
-                                                 name:SyncPhotoRecorderDidFinishNotification
-                                               object:nil];
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self
+           selector:@selector(onRecorderDidUpdate:)
+               name:SyncPhotoRecorderDidUpdateNotification
+             object:nil];
+    [nc addObserver:self
+           selector:@selector(onRecorderDidFinish:)
+               name:SyncPhotoRecorderDidFinishNotification
+             object:nil];
+    [nc addObserver:self
+           selector:@selector(onWindowSuggestionChanged:)
+               name:SyncWindowWatcherDidChangeNotification
+             object:nil];
 
     // Trigger loadView/viewDidLoad sớm để bắt đầu theo dõi Photos và cập nhật badge ngay khi mở app.
     (void)self.popoverVC.view;
+
+    // Theo dõi nhẹ cửa sổ khớp preset để gợi ý quay nhanh trên Menu Bar
+    [[WindowWatcherService sharedService] startWatching];
 }
 
 - (void)setupMainMenuForShortcuts {
@@ -125,6 +132,15 @@
     [self.mainWindowController showWindowWithTab:tab];
 }
 
+- (void)openMainWindowWithRecorderPreselectingWindowID:(CGWindowID)windowID {
+    if (self.popover.isShown) {
+        [self closePopover];
+    }
+    [self ensureMainWindowController];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [self.mainWindowController showWindowWithRecorderPreselectingWindowID:windowID];
+}
+
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
     (void)sender; (void)flag;
     [self openMainWindow];
@@ -132,9 +148,7 @@
 }
 
 - (void)updateActivationPolicyIfNeeded {
-    BOOL mainVisible = self.mainWindowController.window.isVisible;
-    BOOL recVisible = self.recorderWindowVC.window.isVisible;
-    if (!mainVisible && !recVisible) {
+    if (!self.mainWindowController.window.isVisible) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     }
 }
@@ -142,6 +156,7 @@
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [[WindowWatcherService sharedService] stopWatching];
     [[ScreenRecorderService sharedService] forceStopForTermination];
     [self stopGlobalClickMonitor];
 }
@@ -164,6 +179,27 @@
     }
 
     NSMenu *menu = [[NSMenu alloc] init];
+    ScreenRecorderService *rec = [ScreenRecorderService sharedService];
+    SyncSuggestedWindow *sug = [WindowWatcherService sharedService].currentSuggestion;
+
+    if (!rec.isRecording && !rec.isStopping && sug) {
+        NSString *name = sug.preset.name.length > 0 ? sug.preset.name : sug.appName;
+        NSString *quickTitle = [NSString stringWithFormat:@"● Quay ngay (%@)", name];
+        NSMenuItem *quickItem = [[NSMenuItem alloc] initWithTitle:quickTitle
+                                                           action:@selector(onQuickRecordFromMenu:)
+                                                    keyEquivalent:@""];
+        quickItem.target = self;
+        quickItem.tag = (NSInteger)sug.windowID;
+        [menu addItem:quickItem];
+
+        NSMenuItem *dismissItem = [[NSMenuItem alloc] initWithTitle:@"Bỏ qua gợi ý hiện tại"
+                                                             action:@selector(onDismissSuggestionFromMenu)
+                                                      keyEquivalent:@""];
+        dismissItem.target = self;
+        [menu addItem:dismissItem];
+
+        [menu addItem:[NSMenuItem separatorItem]];
+    }
 
     NSMenuItem *openMainItem = [[NSMenuItem alloc] initWithTitle:@"Mở cửa sổ chính SyncPhoto"
                                                           action:@selector(openMainWindow)
@@ -177,13 +213,12 @@
     openListItem.target = self;
     [menu addItem:openListItem];
 
-    NSMenuItem *openRecItem = [[NSMenuItem alloc] initWithTitle:@"Mở cửa sổ Quay (FaceTime)"
+    NSMenuItem *openRecItem = [[NSMenuItem alloc] initWithTitle:@"Mở tab Quay màn hình"
                                                          action:@selector(popoverDidRequestOpenRecorderWindow)
                                                   keyEquivalent:@""];
     openRecItem.target = self;
     [menu addItem:openRecItem];
 
-    ScreenRecorderService *rec = [ScreenRecorderService sharedService];
     if (rec.isRecording && !rec.isStopping) {
         NSInteger sec = (NSInteger)rec.elapsedSeconds;
         NSString *stopTitle = [NSString stringWithFormat:@"■ Dừng quay (%02ld:%02ld)",
@@ -217,12 +252,41 @@
     }
 }
 
+- (void)onQuickRecordFromMenu:(NSMenuItem *)sender {
+    CGWindowID winID = (CGWindowID)sender.tag;
+    [self startQuickRecordingWindowID:winID];
+}
+
+- (void)onDismissSuggestionFromMenu {
+    [[WindowWatcherService sharedService] dismissCurrentSuggestion];
+    [self refreshStatusBarTitle];
+}
+
 - (void)onStopRecordingFromMenu {
     [[ScreenRecorderService sharedService] stopRecording];
 }
 
 - (void)onOpenRecordingsDirFromMenu {
     [[NSWorkspace sharedWorkspace] openURL:[[SyncStore sharedStore] recordingsDirectoryURL]];
+}
+
+- (void)startQuickRecordingWindowID:(CGWindowID)windowID {
+    if (self.popover.isShown) {
+        [self closePopover];
+    }
+    __weak typeof(self) weakSelf = self;
+    [[ScreenRecorderService sharedService] startRecordingWindowID:windowID completion:^(NSError * _Nullable error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        if (error) {
+            [strongSelf openMainWindowWithRecorderPreselectingWindowID:windowID];
+            NSAlert *alert = [[NSAlert alloc] init];
+            alert.messageText = @"Không thể bắt đầu quay nhanh";
+            alert.informativeText = error.localizedDescription ?: @"Vui lòng kiểm tra quyền quay màn hình và thử lại.";
+            [alert addButtonWithTitle:@"Đã hiểu"];
+            [alert runModal];
+        }
+    }];
 }
 
 - (void)togglePopover:(id)sender {
@@ -273,7 +337,6 @@
     NSStatusBarButton *btn = self.statusItem.button;
     if (!btn) return;
 
-    // Luôn đọc trực tiếp trạng thái thực từ ScreenRecorderService để không bao giờ bị lệch với cửa sổ Quay
     ScreenRecorderService *rec = [ScreenRecorderService sharedService];
     if (rec.isStopping) {
         btn.title = @" Đang lưu...";
@@ -282,6 +345,16 @@
     if (rec.isRecording) {
         NSInteger sec = (NSInteger)rec.elapsedSeconds;
         btn.title = [NSString stringWithFormat:@" ● %02ld:%02ld", (long)(sec / 60), (long)(sec % 60)];
+        return;
+    }
+
+    SyncSuggestedWindow *sug = [WindowWatcherService sharedService].currentSuggestion;
+    if (sug) {
+        NSString *name = sug.preset.name.length > 0 ? sug.preset.name : sug.appName;
+        if (name.length > 18) {
+            name = [[name substringToIndex:17] stringByAppendingString:@"…"];
+        }
+        btn.title = [NSString stringWithFormat:@" ● Quay %@?", name];
         return;
     }
 
@@ -296,7 +369,12 @@
     }
 }
 
-#pragma mark - Recorder Notifications
+#pragma mark - Recorder & Watcher Notifications
+
+- (void)onWindowSuggestionChanged:(NSNotification *)note {
+    (void)note;
+    [self refreshStatusBarTitle];
+}
 
 - (void)onRecorderDidUpdate:(NSNotification *)note {
     (void)note;
@@ -325,6 +403,18 @@
     [self openMainWindowWithTab:SyncMainTabHome];
 }
 
+- (void)popoverDidRequestOpenRecorderWindow {
+    [self openMainWindowWithTab:SyncMainTabRecorder];
+}
+
+- (void)popoverDidRequestOpenRecorderWithWindowID:(CGWindowID)windowID {
+    [self openMainWindowWithRecorderPreselectingWindowID:windowID];
+}
+
+- (void)popoverDidRequestQuickRecordWindowID:(CGWindowID)windowID {
+    [self startQuickRecordingWindowID:windowID];
+}
+
 - (void)popoverWillOpenAirDropSheet {
     self.isAirDropActive = YES;
 }
@@ -342,6 +432,11 @@
     }
 }
 
+- (void)popoverDidUpdateRecordingState:(BOOL)isRecording elapsed:(NSTimeInterval)elapsed {
+    (void)isRecording; (void)elapsed;
+    [self refreshStatusBarTitle];
+}
+
 #pragma mark - MainWindowControllerDelegate
 
 - (void)mainWindowDidUpdatePendingCount:(NSUInteger)pendingCount hasPendingConfirmation:(BOOL)hasPendingConfirmation {
@@ -350,46 +445,10 @@
     [self refreshStatusBarTitle];
 }
 
-- (void)mainWindowDidRequestPopOutMiniRecorder {
-    [self popoverDidRequestOpenRecorderWindow];
-}
-
 - (void)mainWindowDidClose {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self updateActivationPolicyIfNeeded];
     });
-}
-
-- (void)popoverDidRequestOpenRecorderWindow {
-    if (self.popover.isShown) {
-        [self closePopover];
-    }
-    if (!self.recorderWindowVC) {
-        self.recorderWindowVC = [[RecorderPreviewWindowController alloc] init];
-        self.recorderWindowVC.delegate = self;
-    }
-    [self.recorderWindowVC showAndRefresh];
-}
-
-- (void)popoverDidUpdateRecordingState:(BOOL)isRecording elapsed:(NSTimeInterval)elapsed {
-    (void)isRecording; (void)elapsed;
-    [self refreshStatusBarTitle];
-}
-
-#pragma mark - RecorderPreviewWindowDelegate
-
-- (void)recorderWindowDidStartRecording {
-    [self refreshStatusBarTitle];
-}
-
-- (void)recorderWindowDidUpdateElapsed:(NSTimeInterval)elapsed {
-    (void)elapsed;
-    [self refreshStatusBarTitle];
-}
-
-- (void)recorderWindowDidFinishWithFileURL:(nullable NSURL *)fileURL error:(nullable NSError *)error {
-    (void)fileURL; (void)error;
-    [self refreshStatusBarTitle];
 }
 
 @end

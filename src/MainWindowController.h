@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#import <CoreGraphics/CoreGraphics.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -13,7 +14,6 @@ typedef NS_ENUM(NSInteger, SyncMainTab) {
 
 @protocol MainWindowControllerDelegate <NSObject>
 - (void)mainWindowDidUpdatePendingCount:(NSUInteger)pendingCount hasPendingConfirmation:(BOOL)hasPendingConfirmation;
-- (void)mainWindowDidRequestPopOutMiniRecorder;
 - (void)mainWindowDidClose;
 @end
 
@@ -23,6 +23,7 @@ typedef NS_ENUM(NSInteger, SyncMainTab) {
 @property (nonatomic, assign, readonly) SyncMainTab currentTab;
 
 - (void)showWindowWithTab:(SyncMainTab)tab;
+- (void)showWindowWithRecorderPreselectingWindowID:(CGWindowID)windowID;
 - (void)updatePendingBadge:(NSUInteger)count;
 - (void)applyThemeFromStore;
 - (void)reloadSyncData;

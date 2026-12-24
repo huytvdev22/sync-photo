@@ -30,9 +30,12 @@ extern NSNotificationName const SyncPhotoRecorderDidFinishNotification;
 @property (nonatomic, assign, readonly) BOOL isRecording;
 @property (nonatomic, assign, readonly) BOOL isStopping;
 @property (nonatomic, assign, readonly) NSTimeInterval elapsedSeconds;
-@property (nonatomic, assign, readonly) double currentSysLevel;
-@property (nonatomic, assign, readonly) double currentMicLevel;
+@property (atomic, assign, readonly) double currentSysLevel;
+@property (atomic, assign, readonly) double currentMicLevel;
 @property (nonatomic, strong, nullable, readonly) NSURL *lastRecordedFileURL;
+@property (nonatomic, copy, nullable, readonly) NSString *lastStopReason;
+@property (nonatomic, copy, nullable, readonly) NSString *recordingWindowLabel;
+@property (nonatomic, assign, readonly) CGWindowID recordingWindowID;
 
 // Điều chỉnh realtime (0.0 -> 2.0)
 @property (atomic, assign) float sysGainFactor;
@@ -46,6 +49,7 @@ extern NSNotificationName const SyncPhotoRecorderDidFinishNotification;
                                                       NSError * _Nullable error))completion;
 
 - (NSArray<AVCaptureDevice *> *)availableMicrophones;
+- (nullable AVCaptureDevice *)preferredMicrophoneFromList:(NSArray<AVCaptureDevice *> *)mics;
 
 - (void)capturePreviewForWindow:(SCWindow *)window
                       frameMode:(SyncPhotoRecorderFrameMode)frameMode
@@ -58,7 +62,11 @@ extern NSNotificationName const SyncPhotoRecorderDidFinishNotification;
                  autoDucking:(BOOL)autoDucking
                    frameMode:(SyncPhotoRecorderFrameMode)frameMode;
 
+- (void)startRecordingWindowID:(CGWindowID)windowID
+                    completion:(nullable void (^)(NSError * _Nullable error))completion;
+
 - (void)stopRecording;
+- (void)stopRecordingWithReason:(nullable NSString *)reason;
 - (void)forceStopForTermination;
 
 @end

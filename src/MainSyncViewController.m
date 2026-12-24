@@ -363,7 +363,7 @@ static NSString * const kSyncMediaGridItemIdentifier = @"SyncMediaGridItem";
     self.heroSubtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [self.heroContainer addSubview:self.heroSubtitleLabel];
 
-    self.heroActionButton = [SyncPillButton buttonWithTitle:@"Quay FaceTime"
+    self.heroActionButton = [SyncPillButton buttonWithTitle:@"Quay màn hình"
                                                       style:SyncPillButtonStylePrimary
                                                      target:self
                                                      action:@selector(onHeroAction:)];
@@ -667,7 +667,7 @@ static NSString * const kSyncMediaGridItemIdentifier = @"SyncMediaGridItem";
             self.heroArtwork.artworkStyle = SyncHeroArtworkStyleSynced;
             self.heroTitleLabel.stringValue = @"Đã đồng bộ hết";
             self.heroSubtitleLabel.stringValue = [NSString stringWithFormat:@"Đang theo dõi ảnh & Live Photo mới từ %@.", sinceText];
-            self.heroActionButton.title = @"Quay FaceTime";
+            self.heroActionButton.title = @"Quay màn hình";
             self.heroScopeTitleLabel.hidden = NO;
             self.heroScopePopup.hidden = NO;
         }

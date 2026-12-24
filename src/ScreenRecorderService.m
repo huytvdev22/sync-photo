@@ -1,6 +1,7 @@
 #import "ScreenRecorderService.h"
 #import "SyncStore.h"
 #import "SyncLogStore.h"
+#import <CoreGraphics/CoreGraphics.h>
 #import <CoreImage/CoreImage.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
@@ -11,6 +12,9 @@ NSNotificationName const SyncPhotoRecorderDidStartNotification = @"SyncPhotoReco
 NSNotificationName const SyncPhotoRecorderDidUpdateNotification = @"SyncPhotoRecorderDidUpdateNotification";
 NSNotificationName const SyncPhotoRecorderDidUpdatePreviewNotification = @"SyncPhotoRecorderDidUpdatePreviewNotification";
 NSNotificationName const SyncPhotoRecorderDidFinishNotification = @"SyncPhotoRecorderDidFinishNotification";
+
+static const double kSilenceSysRMSThreshold = 0.0045;
+static const double kSilenceMicRMSThreshold = 0.0080;
 
 #pragma mark - Ring Buffer
 
@@ -107,9 +111,12 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
 @property (nonatomic, assign, readwrite) BOOL isRecording;
 @property (nonatomic, assign, readwrite) BOOL isStopping;
 @property (nonatomic, assign, readwrite) NSTimeInterval elapsedSeconds;
-@property (nonatomic, assign, readwrite) double currentSysLevel;
-@property (nonatomic, assign, readwrite) double currentMicLevel;
+@property (atomic, assign, readwrite) double currentSysLevel;
+@property (atomic, assign, readwrite) double currentMicLevel;
 @property (nonatomic, strong, nullable, readwrite) NSURL *lastRecordedFileURL;
+@property (nonatomic, copy, nullable, readwrite) NSString *lastStopReason;
+@property (nonatomic, copy, nullable, readwrite) NSString *recordingWindowLabel;
+@property (nonatomic, assign, readwrite) CGWindowID recordingWindowID;
 
 @property (nonatomic, strong, nullable) SCStream *videoStream;
 @property (nonatomic, strong, nullable) SCStream *audioStream;
@@ -120,6 +127,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
 @property (nonatomic, strong, nullable) NSURL *outputURL;
 @property (nonatomic, strong, nullable) NSTimer *tickTimer;
 @property (nonatomic, strong, nullable) NSDate *startDate;
+@property (nonatomic, copy, nullable) NSString *pendingStopReason;
 
 @property (nonatomic, strong) dispatch_queue_t captureQueue;
 @property (nonatomic, strong) dispatch_queue_t micQueue;
@@ -128,10 +136,13 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
 @property (nonatomic, strong) NSDateFormatter *filenameFormatter;
 
 @property (nonatomic, assign) BOOL sessionStarted;
-@property (nonatomic, assign) BOOL enableMic;
+@property (atomic, assign) BOOL enableMic;
 @property (nonatomic, assign) BOOL autoDucking;
 @property (nonatomic, assign) BOOL didFinalizeCurrentRun;
 @property (nonatomic, assign) CFAbsoluteTime lastPreviewTime;
+@property (atomic, assign) CFAbsoluteTime lastActiveAudioTime;
+@property (nonatomic, assign) CFAbsoluteTime lastWindowCheckTime;
+@property (nonatomic, assign) NSInteger missingWindowChecks;
 @property (nonatomic, assign) SPRingBuffer *micRing;
 @property (nonatomic, assign) CMAudioFormatDescriptionRef mixAudioFormatDesc;
 
@@ -154,6 +165,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
         SyncStore *store = [SyncStore sharedStore];
         _sysGainFactor = store.recSysVolume;
         _micGainFactor = store.recMicVolume;
+        _recordingWindowID = kCGNullWindowID;
 
         _previewCIContext = [CIContext contextWithOptions:nil];
         _captureQueue = dispatch_queue_create("com.huytv.syncphoto.rec.capture", DISPATCH_QUEUE_SERIAL);
@@ -189,6 +201,18 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
 
 #pragma mark - Discovery & Preview
 
+- (BOOL)window:(SCWindow *)win matchesAnyPresetIn:(NSArray<SyncRecorderPreset *> *)presets {
+    NSString *bundleID = win.owningApplication.bundleIdentifier;
+    NSString *appName = win.owningApplication.applicationName;
+    NSString *title = win.title;
+    for (SyncRecorderPreset *p in presets) {
+        if ([p matchesBundleID:bundleID appName:appName title:title]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 - (void)fetchShareableWindowsWithCompletion:(void (^)(NSArray<SCWindow *> *windows,
                                                       SCDisplay * _Nullable primaryDisplay,
                                                       NSError * _Nullable error))completion {
@@ -202,6 +226,7 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
             }
 
             NSString *selfBundle = [NSBundle mainBundle].bundleIdentifier;
+            NSArray<SyncRecorderPreset *> *presets = [SyncStore sharedStore].recPresets ?: @[];
             NSMutableArray<SCWindow *> *filtered = [NSMutableArray array];
             for (SCWindow *w in content.windows) {
                 if (!w.owningApplication) continue;
@@ -211,11 +236,16 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
                 [filtered addObject:w];
             }
 
-            // Ưu tiên cửa sổ FaceTime lớn nhất lên đầu
+            // Ưu tiên cửa sổ khớp preset đã lưu hoặc FaceTime lớn nhất lên đầu
             [filtered sortUsingComparator:^NSComparisonResult(SCWindow *a, SCWindow *b) {
+                BOOL aPreset = [self window:a matchesAnyPresetIn:presets];
+                BOOL bPreset = [self window:b matchesAnyPresetIn:presets];
+                if (aPreset != bPreset) return aPreset ? NSOrderedAscending : NSOrderedDescending;
+
                 BOOL aFT = [a.owningApplication.bundleIdentifier isEqualToString:@"com.apple.FaceTime"];
                 BOOL bFT = [b.owningApplication.bundleIdentifier isEqualToString:@"com.apple.FaceTime"];
                 if (aFT != bFT) return aFT ? NSOrderedAscending : NSOrderedDescending;
+
                 CGFloat areaA = a.frame.size.width * a.frame.size.height;
                 CGFloat areaB = b.frame.size.width * b.frame.size.height;
                 if (areaA > areaB) return NSOrderedAscending;
@@ -234,6 +264,24 @@ static size_t sp_ring_pop(SPRingBuffer *rb, float *out, size_t n, size_t maxLate
                               mediaType:AVMediaTypeAudio
                                position:AVCaptureDevicePositionUnspecified];
     return disc.devices ?: @[];
+}
+
+- (nullable AVCaptureDevice *)preferredMicrophoneFromList:(NSArray<AVCaptureDevice *> *)mics {
+    if (mics.count == 0) return nil;
+    NSString *savedID = [SyncStore sharedStore].recPreferredMicID;
+    if (savedID.length > 0) {
+        for (AVCaptureDevice *d in mics) {
+            if ([d.uniqueID isEqualToString:savedID]) {
+                return d;
+            }
+        }
+    }
+    for (AVCaptureDevice *d in mics) {
+        if ([d.localizedName containsString:@"MacBook"] || [d.localizedName containsString:@"Built-in"]) {
+            return d;
+        }
+    }
+    return mics.firstObject;
 }
 
 static size_t sp_round_even4(double value) {
@@ -258,7 +306,6 @@ static size_t sp_round_even4(double value) {
     double winH = MAX(1.0, window ? window.frame.size.height : 720.0);
 
     if (winH > winW) {
-        // Cửa sổ dọc (ví dụ FaceTime gọi iPhone)
         double h = shortTarget * (winH / winW);
         if (h <= longMax) {
             return CGSizeMake(sp_round_even4(shortTarget), sp_round_even4(h));
@@ -267,7 +314,6 @@ static size_t sp_round_even4(double value) {
         return CGSizeMake(sp_round_even4(w), sp_round_even4(longMax));
     }
 
-    // Cửa sổ ngang
     double h = longMax * (winH / winW);
     if (h <= shortTarget) {
         return CGSizeMake(sp_round_even4(longMax), sp_round_even4(h));
@@ -281,7 +327,6 @@ static size_t sp_round_even4(double value) {
                      completion:(void (^)(NSImage * _Nullable image))completion {
     if (!window || !completion) return;
     CGSize outSize = [ScreenRecorderService outputSizeForWindow:window frameMode:frameMode];
-    // Thu nhỏ giữ đúng tỷ lệ cho khung preview
     double scale = MIN(640.0 / MAX(1.0, outSize.width), 360.0 / MAX(1.0, outSize.height));
     scale = MIN(1.0, MAX(0.25, scale));
     size_t prevW = MAX(120, (size_t)llround(outSize.width * scale));
@@ -310,6 +355,52 @@ static size_t sp_round_even4(double value) {
 
 #pragma mark - Start & Stop Recording
 
+- (void)startRecordingWindowID:(CGWindowID)windowID
+                    completion:(nullable void (^)(NSError * _Nullable error))completion {
+    if (self.isRecording || self.isStopping) {
+        if (completion) {
+            completion([NSError errorWithDomain:@"SyncPhoto"
+                                           code:409
+                                       userInfo:@{NSLocalizedDescriptionKey: @"Ứng dụng đang quay một phiên khác."}]);
+        }
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    [self fetchShareableWindowsWithCompletion:^(NSArray<SCWindow *> *windows, SCDisplay * _Nullable primaryDisplay, NSError * _Nullable error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        SCWindow *matched = nil;
+        for (SCWindow *w in windows) {
+            if (w.windowID == windowID) {
+                matched = w;
+                break;
+            }
+        }
+        if (!matched) {
+            NSError *notFound = [NSError errorWithDomain:@"SyncPhoto"
+                                                    code:404
+                                                userInfo:@{NSLocalizedDescriptionKey: @"Không tìm thấy cửa sổ để quay (có thể cửa sổ đã đóng)."}];
+            if (completion) completion(notFound);
+            return;
+        }
+        SyncStore *store = [SyncStore sharedStore];
+        strongSelf.sysGainFactor = store.recSysVolume;
+        strongSelf.micGainFactor = store.recMicVolume;
+        AVCaptureDevice *mic = [strongSelf preferredMicrophoneFromList:[strongSelf availableMicrophones]];
+        [strongSelf startRecordingWindow:matched
+                                 display:primaryDisplay
+                               micDevice:mic
+                               enableMic:store.recEnableMic
+                             autoDucking:store.recAutoDucking
+                               frameMode:(SyncPhotoRecorderFrameMode)MAX(0, MIN(3, store.recFrameMode))];
+        if (completion) completion(nil);
+    }];
+}
+
 - (void)startRecordingWindow:(SCWindow *)window
                      display:(nullable SCDisplay *)display
                    micDevice:(nullable AVCaptureDevice *)micDevice
@@ -320,6 +411,8 @@ static size_t sp_round_even4(double value) {
 
     self.enableMic = enableMic;
     self.autoDucking = autoDucking;
+    self.lastStopReason = nil;
+    self.pendingStopReason = nil;
 
     if (enableMic) {
         AVAuthorizationStatus micStatus = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
@@ -415,6 +508,11 @@ static size_t sp_round_even4(double value) {
     self.didFinalizeCurrentRun = NO;
     self.currentSysLevel = 0.0;
     self.currentMicLevel = 0.0;
+    self.recordingWindowID = win.windowID;
+    NSString *appName = win.owningApplication.applicationName ?: @"Cửa sổ";
+    NSString *winTitle = win.title.length > 0 ? win.title : appName;
+    self.recordingWindowLabel = [NSString stringWithFormat:@"[%@] %@", appName, winTitle];
+    self.missingWindowChecks = 0;
     sp_ring_clear(self.micRing);
 
     if (self.enableMic) {
@@ -483,10 +581,14 @@ static size_t sp_round_even4(double value) {
         }
 
         dispatch_async(dispatch_get_main_queue(), ^{
+            CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
             self.isRecording = YES;
             self.isStopping = NO;
             self.elapsedSeconds = 0.0;
             self.startDate = [NSDate date];
+            self.lastActiveAudioTime = now;
+            self.lastWindowCheckTime = now;
+            self.missingWindowChecks = 0;
             self.tickTimer = [NSTimer scheduledTimerWithTimeInterval:0.2
                                                               target:self
                                                             selector:@selector(onTickTimer:)
@@ -495,7 +597,7 @@ static size_t sp_round_even4(double value) {
             if ([self.delegate respondsToSelector:@selector(recorderDidStart)]) {
                 [self.delegate recorderDidStart];
             }
-            [[SyncLogStore sharedStore] logCategory:@"REC" message:[NSString stringWithFormat:@"Bắt đầu quay: %@ (%lux%lu)", win.owningApplication.applicationName ?: @"Cửa sổ", (unsigned long)outW, (unsigned long)outH]];
+            [[SyncLogStore sharedStore] logCategory:@"REC" message:[NSString stringWithFormat:@"Bắt đầu quay: %@ (%lux%lu)", self.recordingWindowLabel ?: @"Cửa sổ", (unsigned long)outW, (unsigned long)outH]];
             [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidStartNotification object:self];
             [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidUpdateNotification object:self];
         });
@@ -536,7 +638,6 @@ static size_t sp_round_even4(double value) {
     self.currentMicLevel = 0.0;
     self.currentSysLevel = 0.0;
     if (session) {
-        // Đưa stopRunning ra background queue để không bao giờ block Main Thread khi tắt app hoặc dừng quay
         dispatch_async(self.micQueue, ^{
             if (session.isRunning) {
                 [session stopRunning];
@@ -546,8 +647,13 @@ static size_t sp_round_even4(double value) {
 }
 
 - (void)stopRecording {
+    [self stopRecordingWithReason:nil];
+}
+
+- (void)stopRecordingWithReason:(nullable NSString *)reason {
     if (!self.isRecording || self.isStopping) return;
     self.isStopping = YES;
+    self.pendingStopReason = reason;
     [self.tickTimer invalidate];
     self.tickTimer = nil;
 
@@ -581,7 +687,6 @@ static size_t sp_round_even4(double value) {
         [weakSelf triggerFinalizeOnce];
     });
 
-    // Timeout an toàn 2.5s phòng trường hợp ScreenCaptureKit không gọi stopCapture callback
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [weakSelf triggerFinalizeOnce];
@@ -599,6 +704,10 @@ static size_t sp_round_even4(double value) {
     self.tickTimer = nil;
     self.isRecording = NO;
     self.isStopping = NO;
+    self.elapsedSeconds = 0.0;
+    self.startDate = nil;
+    self.recordingWindowID = kCGNullWindowID;
+    self.recordingWindowLabel = nil;
     AVCaptureSession *session = self.micSession;
     self.micSession = nil;
     if (session && session.isRunning) {
@@ -667,20 +776,37 @@ static size_t sp_round_even4(double value) {
 }
 
 - (void)notifyFinishWithURL:(nullable NSURL *)fileURL error:(nullable NSError *)error {
+    NSString *reason = self.pendingStopReason;
+    self.pendingStopReason = nil;
+    self.lastStopReason = reason;
+
     self.assetWriter = nil;
     self.videoInput = nil;
     self.audioInput = nil;
     self.sessionStarted = NO;
     self.isRecording = NO;
     self.isStopping = NO;
+    // Reset đồng hồ và trạng thái phiên quay về 00:00 sau khi dừng
+    self.elapsedSeconds = 0.0;
+    self.startDate = nil;
+    self.currentSysLevel = 0.0;
+    self.currentMicLevel = 0.0;
+    self.recordingWindowID = kCGNullWindowID;
+    self.recordingWindowLabel = nil;
+    self.missingWindowChecks = 0;
 
     if (fileURL) {
         self.lastRecordedFileURL = fileURL;
-        [[SyncLogStore sharedStore] logCategory:@"REC" message:[NSString stringWithFormat:@"Đã lưu video: %@", fileURL.lastPathComponent]];
+        if (reason.length > 0) {
+            [[SyncLogStore sharedStore] logCategory:@"REC" message:[NSString stringWithFormat:@"Đã tự dừng & lưu %@ (%@)", fileURL.lastPathComponent, reason]];
+        } else {
+            [[SyncLogStore sharedStore] logCategory:@"REC" message:[NSString stringWithFormat:@"Đã lưu video: %@", fileURL.lastPathComponent]];
+        }
     } else if (error) {
         [[SyncLogStore sharedStore] logCategory:@"REC" message:[NSString stringWithFormat:@"Lỗi quay: %@", error.localizedDescription]];
     } else {
-        [[SyncLogStore sharedStore] logCategory:@"REC" message:@"Đã dừng quay."];
+        NSString *msg = reason.length > 0 ? [NSString stringWithFormat:@"Đã tự dừng quay (%@).", reason] : @"Đã dừng quay.";
+        [[SyncLogStore sharedStore] logCategory:@"REC" message:msg];
     }
 
     if ([self.delegate respondsToSelector:@selector(recorderDidFinishWithFileURL:error:)]) {
@@ -690,8 +816,32 @@ static size_t sp_round_even4(double value) {
     NSMutableDictionary *info = [NSMutableDictionary dictionary];
     if (fileURL) info[@"fileURL"] = fileURL;
     if (error) info[@"error"] = error;
+    if (reason.length > 0) info[@"stopReason"] = reason;
     [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidUpdateNotification object:self];
     [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidFinishNotification object:self userInfo:info];
+}
+
+- (BOOL)isRecordedWindowStillAlive {
+    if (self.recordingWindowID == kCGNullWindowID) return YES;
+    CFArrayRef raw = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, self.recordingWindowID);
+    if (!raw) return NO;
+    NSArray<NSDictionary *> *list = CFBridgingRelease(raw);
+    if (list.count == 0) return NO;
+
+    NSDictionary *info = list.firstObject;
+    NSNumber *alphaNum = info[(id)kCGWindowAlpha];
+    if ([alphaNum isKindOfClass:[NSNumber class]] && alphaNum.doubleValue <= 0.01) {
+        return NO;
+    }
+    NSDictionary *boundsDict = info[(id)kCGWindowBounds];
+    CGRect bounds = CGRectZero;
+    if ([boundsDict isKindOfClass:[NSDictionary class]] &&
+        CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)boundsDict, &bounds)) {
+        if (bounds.size.width < 50.0 || bounds.size.height < 50.0) {
+            return NO;
+        }
+    }
+    return YES;
 }
 
 - (void)onTickTimer:(NSTimer *)timer {
@@ -704,6 +854,34 @@ static size_t sp_round_even4(double value) {
                                        micLevel:self.currentMicLevel];
     }
     [[NSNotificationCenter defaultCenter] postNotificationName:SyncPhotoRecorderDidUpdateNotification object:self];
+
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    SyncStore *store = [SyncStore sharedStore];
+
+    // 1. Tự động dừng khi cửa sổ đang quay bị đóng (mặc định bật)
+    if (store.recAutoStopOnWindowClose && (now - self.lastWindowCheckTime) >= 1.0) {
+        self.lastWindowCheckTime = now;
+        if (![self isRecordedWindowStillAlive]) {
+            self.missingWindowChecks += 1;
+            if (self.missingWindowChecks >= 2) {
+                [self stopRecordingWithReason:@"cửa sổ đang quay đã đóng"];
+                return;
+            }
+        } else {
+            self.missingWindowChecks = 0;
+        }
+    }
+
+    // 2. Tự động dừng khi im lặng cả 2 chiều quá X giây (tuỳ chọn, mặc định tắt)
+    if (store.recAutoStopOnSilence) {
+        NSInteger timeoutSec = MAX(5, MIN(300, store.recSilenceTimeoutSeconds));
+        double silentDuration = now - self.lastActiveAudioTime;
+        if (silentDuration >= (double)timeoutSec) {
+            NSString *reason = [NSString stringWithFormat:@"im lặng cả 2 chiều quá %lds", (long)timeoutSec];
+            [self stopRecordingWithReason:reason];
+            return;
+        }
+    }
 }
 
 #pragma mark - Mic Capture Delegate
@@ -742,6 +920,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         }
         double rms = sqrt(sumSq / MAX(1.0, (double)totalFloats));
         self.currentMicLevel = MIN(1.0, rms * self.micGainFactor * 4.5);
+        if (self.enableMic && rms > kSilenceMicRMSThreshold) {
+            self.lastActiveAudioTime = CFAbsoluteTimeGetCurrent();
+        }
     }
 
     free(abl);
@@ -866,6 +1047,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     double sysRMS = sqrt(sysSumSq / MAX(1.0, (double)totalFloats));
     self.currentSysLevel = MIN(1.0, sysRMS * self.sysGainFactor * 4.5);
+    if (sysRMS > kSilenceSysRMSThreshold) {
+        self.lastActiveAudioTime = CFAbsoluteTimeGetCurrent();
+    }
 
     float *micInterleaved = (float *)calloc(totalFloats, sizeof(float));
     if (self.enableMic) {
@@ -921,10 +1105,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
-    // Chỉ xử lý dừng bất ngờ nếu chính videoStream bị đóng (ví dụ cửa sổ FaceTime bị đóng giữa chừng)
     if (stream == self.videoStream && error && self.isRecording && !self.isStopping) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self stopRecording];
+            [self stopRecordingWithReason:@"cửa sổ đang quay đã đóng"];
         });
     }
 }

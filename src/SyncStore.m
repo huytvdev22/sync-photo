@@ -3,6 +3,125 @@
 NSNotificationName const SyncStoreDidChangeNotification = @"SyncStoreDidChangeNotification";
 
 static NSString * const kRecordingPrefix = @"rec:";
+static NSString * const kDefaultFaceTimePresetID = @"preset-facetime";
+
+@implementation SyncRecorderPreset
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _presetID = [[NSUUID UUID] UUIDString];
+        _name = @"";
+        _appName = @"";
+        _titleKeyword = @"";
+        _requireMultipleWindows = NO;
+        _autoSuggestEnabled = YES;
+    }
+    return self;
+}
+
++ (instancetype)defaultFaceTimePreset {
+    SyncRecorderPreset *p = [[SyncRecorderPreset alloc] init];
+    p.presetID = kDefaultFaceTimePresetID;
+    p.name = @"FaceTime";
+    p.bundleIdentifier = @"com.apple.FaceTime";
+    p.appName = @"FaceTime";
+    p.titleKeyword = @"";
+    p.requireMultipleWindows = YES;
+    p.autoSuggestEnabled = YES;
+    return p;
+}
+
++ (nullable instancetype)fromDictionary:(NSDictionary *)dict {
+    if (![dict isKindOfClass:[NSDictionary class]]) return nil;
+    id nameObj = dict[@"name"];
+    if (![nameObj isKindOfClass:[NSString class]]) return nil;
+    NSString *name = [(NSString *)nameObj stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (name.length == 0) return nil;
+
+    SyncRecorderPreset *p = [[SyncRecorderPreset alloc] init];
+    id idObj = dict[@"presetID"];
+    if ([idObj isKindOfClass:[NSString class]] && ((NSString *)idObj).length > 0) {
+        p.presetID = idObj;
+    }
+    p.name = name;
+
+    id bundleObj = dict[@"bundleIdentifier"];
+    if ([bundleObj isKindOfClass:[NSString class]] && ((NSString *)bundleObj).length > 0) {
+        p.bundleIdentifier = [(NSString *)bundleObj stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    }
+
+    id appNameObj = dict[@"appName"];
+    if ([appNameObj isKindOfClass:[NSString class]]) {
+        p.appName = [(NSString *)appNameObj stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    }
+    if (p.appName.length == 0 && p.bundleIdentifier.length == 0) {
+        return nil;
+    }
+
+    id kwObj = dict[@"titleKeyword"];
+    if ([kwObj isKindOfClass:[NSString class]]) {
+        p.titleKeyword = [(NSString *)kwObj stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    }
+
+    id multiObj = dict[@"requireMultipleWindows"];
+    if ([multiObj isKindOfClass:[NSNumber class]]) {
+        p.requireMultipleWindows = ((NSNumber *)multiObj).boolValue;
+    }
+
+    id suggestObj = dict[@"autoSuggestEnabled"];
+    if ([suggestObj isKindOfClass:[NSNumber class]]) {
+        p.autoSuggestEnabled = ((NSNumber *)suggestObj).boolValue;
+    }
+
+    return p;
+}
+
+- (NSDictionary *)toDictionary {
+    return @{
+        @"presetID": self.presetID ?: [[NSUUID UUID] UUIDString],
+        @"name": self.name ?: @"",
+        @"bundleIdentifier": self.bundleIdentifier ?: @"",
+        @"appName": self.appName ?: @"",
+        @"titleKeyword": self.titleKeyword ?: @"",
+        @"requireMultipleWindows": @(self.requireMultipleWindows),
+        @"autoSuggestEnabled": @(self.autoSuggestEnabled),
+    };
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    SyncRecorderPreset *copy = [[[self class] allocWithZone:zone] init];
+    copy.presetID = self.presetID;
+    copy.name = self.name;
+    copy.bundleIdentifier = self.bundleIdentifier;
+    copy.appName = self.appName;
+    copy.titleKeyword = self.titleKeyword;
+    copy.requireMultipleWindows = self.requireMultipleWindows;
+    copy.autoSuggestEnabled = self.autoSuggestEnabled;
+    return copy;
+}
+
+- (BOOL)matchesBundleID:(nullable NSString *)bundleID
+                appName:(nullable NSString *)appName
+                  title:(nullable NSString *)title {
+    BOOL appMatches = NO;
+    if (self.bundleIdentifier.length > 0 && bundleID.length > 0) {
+        appMatches = ([self.bundleIdentifier caseInsensitiveCompare:bundleID] == NSOrderedSame);
+    } else if (self.appName.length > 0 && appName.length > 0) {
+        NSStringCompareOptions opts = NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch;
+        appMatches = ([appName rangeOfString:self.appName options:opts].location != NSNotFound);
+    }
+    if (!appMatches) return NO;
+
+    NSString *kw = [self.titleKeyword stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+    if (kw.length == 0) return YES;
+    if (title.length == 0) return NO;
+
+    NSStringCompareOptions opts = NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch;
+    return ([title rangeOfString:kw options:opts].location != NSNotFound);
+}
+
+@end
 
 @interface SyncStore ()
 @property (nonatomic, strong) NSMutableSet<NSString *> *mutableSyncedIDs;
@@ -47,6 +166,10 @@ static NSString * const kRecordingPrefix = @"rec:";
         _recFrameMode = 0;
         _recSysVolume = 1.0f;
         _recMicVolume = 1.0f;
+        _recAutoStopOnWindowClose = YES;
+        _recAutoStopOnSilence = NO;
+        _recSilenceTimeoutSeconds = 20;
+        _recPresets = @[[SyncRecorderPreset defaultFaceTimePreset]];
         _syncSinceDate = [NSDate date];
         _appSupportDirURL = [self resolveAppSupportDirURL];
         _stateFileURL = [_appSupportDirURL URLByAppendingPathComponent:@"state.json"];
@@ -174,6 +297,47 @@ static NSString * const kRecordingPrefix = @"rec:";
     [self save];
 }
 
+- (void)addOrUpdateRecorderPreset:(SyncRecorderPreset *)preset {
+    if (!preset || preset.name.length == 0) return;
+    NSMutableArray<SyncRecorderPreset *> *next = [NSMutableArray arrayWithArray:self.recPresets ?: @[]];
+    NSUInteger foundIdx = NSNotFound;
+    for (NSUInteger i = 0; i < next.count; i++) {
+        if ([next[i].presetID isEqualToString:preset.presetID]) {
+            foundIdx = i;
+            break;
+        }
+    }
+    if (foundIdx != NSNotFound) {
+        next[foundIdx] = [preset copy];
+    } else {
+        [next addObject:[preset copy]];
+    }
+    self.recPresets = next;
+    [self save];
+}
+
+- (void)removeRecorderPresetWithID:(NSString *)presetID {
+    if (presetID.length == 0) return;
+    NSMutableArray<SyncRecorderPreset *> *next = [NSMutableArray array];
+    for (SyncRecorderPreset *p in self.recPresets) {
+        if (![p.presetID isEqualToString:presetID]) {
+            [next addObject:p];
+        }
+    }
+    self.recPresets = next;
+    [self save];
+}
+
+- (nullable SyncRecorderPreset *)recorderPresetWithID:(NSString *)presetID {
+    if (presetID.length == 0) return nil;
+    for (SyncRecorderPreset *p in self.recPresets) {
+        if ([p.presetID isEqualToString:presetID]) {
+            return p;
+        }
+    }
+    return nil;
+}
+
 - (void)load {
     NSData *data = [NSData dataWithContentsOfURL:self.stateFileURL];
     if (!data) {
@@ -232,6 +396,32 @@ static NSString * const kRecordingPrefix = @"rec:";
     id prefMic = dict[@"recPreferredMicID"];
     if ([prefMic isKindOfClass:[NSString class]]) self.recPreferredMicID = prefMic;
 
+    NSNumber *autoStopClose = dict[@"recAutoStopOnWindowClose"];
+    if ([autoStopClose isKindOfClass:[NSNumber class]]) self.recAutoStopOnWindowClose = autoStopClose.boolValue;
+
+    NSNumber *autoStopSilence = dict[@"recAutoStopOnSilence"];
+    if ([autoStopSilence isKindOfClass:[NSNumber class]]) self.recAutoStopOnSilence = autoStopSilence.boolValue;
+
+    NSNumber *silenceSec = dict[@"recSilenceTimeoutSeconds"];
+    if ([silenceSec isKindOfClass:[NSNumber class]]) {
+        self.recSilenceTimeoutSeconds = MAX(5, MIN(300, silenceSec.integerValue));
+    }
+
+    // Tương thích ngược: chỉ ghi đè recPresets nếu state.json đã có key "recPresets"
+    id presetsObj = dict[@"recPresets"];
+    if ([presetsObj isKindOfClass:[NSArray class]]) {
+        NSMutableArray<SyncRecorderPreset *> *parsed = [NSMutableArray array];
+        for (id item in (NSArray *)presetsObj) {
+            if ([item isKindOfClass:[NSDictionary class]]) {
+                SyncRecorderPreset *p = [SyncRecorderPreset fromDictionary:item];
+                if (p) [parsed addObject:p];
+            }
+        }
+        self.recPresets = parsed;
+    } else {
+        self.recPresets = @[[SyncRecorderPreset defaultFaceTimePreset]];
+    }
+
     NSArray *synced = dict[@"syncedAssetIDs"];
     if ([synced isKindOfClass:[NSArray class]]) {
         for (id item in synced) {
@@ -262,8 +452,13 @@ static NSString * const kRecordingPrefix = @"rec:";
 
 - (void)save {
     id tsValue = self.syncSinceDate ? @(self.syncSinceDate.timeIntervalSince1970) : [NSNull null];
+    NSMutableArray<NSDictionary *> *presetDicts = [NSMutableArray arrayWithCapacity:self.recPresets.count];
+    for (SyncRecorderPreset *p in self.recPresets) {
+        [presetDicts addObject:[p toDictionary]];
+    }
+
     NSDictionary *payload = @{
-        @"version": @3,
+        @"version": @4,
         @"syncSinceTimestamp": tsValue,
         @"excludeScreenshots": @(self.excludeScreenshots),
         @"includeVideos": @(self.includeVideos),
@@ -276,6 +471,10 @@ static NSString * const kRecordingPrefix = @"rec:";
         @"recSysVolume": @(self.recSysVolume),
         @"recMicVolume": @(self.recMicVolume),
         @"recPreferredMicID": self.recPreferredMicID ?: [NSNull null],
+        @"recAutoStopOnWindowClose": @(self.recAutoStopOnWindowClose),
+        @"recAutoStopOnSilence": @(self.recAutoStopOnSilence),
+        @"recSilenceTimeoutSeconds": @(self.recSilenceTimeoutSeconds),
+        @"recPresets": presetDicts,
         @"syncedAssetIDs": self.mutableSyncedIDs.allObjects ?: @[],
         @"skippedAssetIDs": self.mutableSkippedIDs.allObjects ?: @[],
         @"pendingConfirmationAssetIDs": self.pendingConfirmationAssetIDs ?: @[],
